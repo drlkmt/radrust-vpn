@@ -91,8 +91,8 @@
 | Проверка | Результат |
 |---|---|
 | `scripts\dev.cmd doctor` | все обязательные инструменты найдены; SHA-256 `bin/wintun.dll` совпал с закреплённым |
-| `scripts\dev.cmd verify` на Windows | **успешно**: rustfmt-check, clippy `-D warnings` для всех целей, nextest **33/33** (28 unit + 5 integration, 6 бинарников); сюда входят 8 новых тестов действий участника и диагностики |
-| Классический `cargo test --workspace --all-targets --no-fail-fast` | **успешно**: те же 33 теста (28 unit + 5 integration) |
+| `scripts\dev.cmd verify` на Windows | **успешно**: rustfmt-check, clippy `-D warnings` для всех целей, nextest **35/35** (30 unit + 5 integration, 6 бинарников); сюда входят 8 тестов действий участника/диагностики и 2 теста дизайн-системы (контраст/нейтральность палитры) |
+| Классический `cargo test --workspace --all-targets --no-fail-fast` | **успешно**: те же 35 тестов (30 unit + 5 integration), включая новые theme_tests v0.2.0 |
 | `scripts\dev.cmd e2e` | **успешно**: debug CLI-хаб + два клиента, ростер, HTTP/токен, штатное отключение |
 | `scripts\dev.cmd release` | **успешно** для всех трёх Windows EXE в `target\release`, включая LTO и встраивание иконки; `bin/`/`dist/` не тронуты |
 | `scripts\dev.cmd linux verify` в WSL | **успешно**: fmt-check, clippy `-D warnings` переносимых целей, **13/13** Linux unit-тестов (включая новые тесты кодека/агрегатора/rate-limit диагностики) |
