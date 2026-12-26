@@ -1,0 +1,45 @@
+#[cfg(test)]
+mod theme_tests {
+    use super::*;
+
+    fn channel(v: u8) -> f32 {
+        let c = f32::from(v) / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    }
+    fn luminance(c: Color32) -> f32 {
+        0.2126 * channel(c.r()) + 0.7152 * channel(c.g()) + 0.0722 * channel(c.b())
+    }
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let (x, y) = (luminance(a), luminance(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn restrained_palette_meets_text_and_action_contrast() {
+        for surface in [CANVAS, SURFACE, SURFACE_RAISED, SURFACE_HOVER] {
+            assert!(contrast(TEXT_PRIMARY, surface) >= 12.0);
+            assert!(contrast(TEXT_SECONDARY, surface) >= 7.0);
+            assert!(contrast(TEXT_MUTED, surface) >= 4.8, "muted on {surface:?}");
+        }
+        for fill in [ACCENT, ACCENT_HOVER, DANGER_FILL, DANGER_FILL_HOVER] {
+            assert!(contrast(Color32::WHITE, fill) >= 4.5, "label on {fill:?}");
+        }
+        assert!(contrast(SUCCESS, SURFACE) >= 9.0);
+        assert!(contrast(WARNING, SURFACE) >= 7.0);
+        assert!(contrast(DANGER, SURFACE) >= 6.0);
+        assert!(contrast(ACCENT_TEXT, SURFACE) >= 6.0);
+        // Accent is deliberately less saturated than the former #9146ff.
+        let max = f32::from(ACCENT.b().max(ACCENT.r()));
+        let min = f32::from(ACCENT.b().min(ACCENT.r()));
+        let saturation = (max - min) / max;
+        assert!(saturation < 0.5, "accent must stay muted, got {saturation}");
+    }
+
+    #[test]
+    fn semantic_colours_are_not_generic_decorative_aliases() {
+        assert_eq!(avatar_color("10.66.0.2", 2), AVATAR_BG);
+        assert_eq!(avatar_color("10.66.0.9", 9), AVATAR_BG);
+        assert_eq!(power_palette("offline", false).icon, TEXT_SECONDARY);
+        assert_ne!(power_palette("connected", false).fill, ACCENT_TEXT);
+    }
+}

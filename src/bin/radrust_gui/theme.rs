@@ -1,40 +1,46 @@
-// "Twitch-after-dark" palette: near-black aubergine surfaces, electric violet
-// brand accents, lavender highlights and a neon mint online/success colour.
-// Legacy constant names (CYAN/TEAL/GREEN) are kept to avoid touching every
-// call site; their values are now violet/neon-mint.
-const TITLE_BG: Color32 = Color32::from_rgb(9, 9, 14);
-const BG: Color32 = Color32::from_rgb(14, 14, 19);
-const CARD: Color32 = Color32::from_rgb(25, 24, 32);
-const CARD_HOVER: Color32 = Color32::from_rgb(39, 36, 51);
-const PANEL_DARK: Color32 = Color32::from_rgb(10, 10, 15);
-const BORDER: Color32 = Color32::from_rgb(49, 44, 64);
-const BORDER_HI: Color32 = Color32::from_rgb(92, 72, 128);
-const TEXT: Color32 = Color32::from_rgb(247, 245, 252);
-const TEXT_SOFT: Color32 = Color32::from_rgb(214, 206, 230);
-const MUTED: Color32 = Color32::from_rgb(163, 153, 184);
-const FAINT: Color32 = Color32::from_rgb(113, 104, 137);
-const CYAN: Color32 = Color32::from_rgb(169, 112, 255);
-const CYAN_HI: Color32 = Color32::from_rgb(207, 169, 255);
-const TEAL: Color32 = Color32::from_rgb(132, 72, 246);
-const TEAL_HI: Color32 = Color32::from_rgb(167, 106, 255);
-const TEAL_DARK: Color32 = Color32::from_rgb(104, 52, 208);
-const GREEN: Color32 = Color32::from_rgb(0, 245, 157);
-const GREEN_DARK: Color32 = Color32::from_rgb(0, 133, 92);
-const AMBER: Color32 = Color32::from_rgb(255, 202, 95);
-const AMBER_BG: Color32 = Color32::from_rgb(59, 42, 20);
-const DANGER: Color32 = Color32::from_rgb(255, 104, 125);
-const DANGER_BG: Color32 = Color32::from_rgb(59, 24, 38);
-const MODAL_BG: Color32 = Color32::from_rgb(27, 24, 37);
-const MENU_TEXT: Color32 = Color32::from_rgb(232, 224, 247);
+// RadRust interface tokens: restrained graphite-aubergine surfaces, a muted
+// violet accent, and bright green reserved for positive/live semantics.
+// Components consume semantic roles below; raw colour literals belong here only.
+
+const CANVAS: Color32 = Color32::from_rgb(16, 17, 22);
+const SURFACE: Color32 = Color32::from_rgb(23, 24, 30);
+const SURFACE_RAISED: Color32 = Color32::from_rgb(29, 30, 38);
+const SURFACE_HOVER: Color32 = Color32::from_rgb(35, 36, 46);
+const SURFACE_INPUT: Color32 = Color32::from_rgb(19, 20, 26);
+const HAIRLINE: Color32 = Color32::from_rgb(43, 44, 55);
+const BORDER_CONTROL: Color32 = Color32::from_rgb(73, 72, 89);
+
+const TEXT_PRIMARY: Color32 = Color32::from_rgb(236, 235, 241);
+const TEXT_SECONDARY: Color32 = Color32::from_rgb(182, 179, 194);
+const TEXT_MUTED: Color32 = Color32::from_rgb(145, 142, 160);
+
+// Muted violet: primary buttons and the in-app brand mark. White labels retain
+// at least 4.5:1 contrast in default and hover states (see tests below).
+const ACCENT: Color32 = Color32::from_rgb(111, 97, 168);
+const ACCENT_HOVER: Color32 = Color32::from_rgb(117, 103, 176);
+const ACCENT_PRESSED: Color32 = Color32::from_rgb(100, 86, 151);
+const ACCENT_TEXT: Color32 = Color32::from_rgb(170, 157, 224);
+
+// Bright colour is reserved for live/success semantics only.
+const SUCCESS: Color32 = Color32::from_rgb(46, 230, 166);
+const WARNING: Color32 = Color32::from_rgb(217, 180, 116);
+const DANGER: Color32 = Color32::from_rgb(236, 138, 147);
+const DANGER_FILL: Color32 = Color32::from_rgb(155, 77, 88);
+const DANGER_FILL_HOVER: Color32 = Color32::from_rgb(173, 86, 98);
+const DANGER_TINT: Color32 = Color32::from_rgb(49, 32, 39);
+const WARNING_TINT: Color32 = Color32::from_rgb(45, 39, 29);
+
+const AVATAR_BG: Color32 = Color32::from_rgb(41, 42, 53);
+
+const RADIUS_SMALL: u8 = 6;
+const RADIUS_MEDIUM: u8 = 10;
+const RADIUS_LARGE: u8 = 12;
+
 const WINDOW_W: f32 = 500.0;
 const WINDOW_H: f32 = 740.0;
 
 fn semibold() -> FontFamily {
     FontFamily::Name(Arc::from("semibold"))
-}
-
-fn bold() -> FontFamily {
-    FontFamily::Name(Arc::from("bold"))
 }
 
 fn regular_font(size: f32) -> FontId {
@@ -51,10 +57,6 @@ fn label_regular(text: impl Into<String>, size: f32, color: Color32) -> RichText
 
 fn label_semi(text: impl Into<String>, size: f32, color: Color32) -> RichText {
     RichText::new(text).size(size).color(color).family(semibold())
-}
-
-fn label_bold(text: impl Into<String>, size: f32, color: Color32) -> RichText {
-    RichText::new(text).size(size).color(color).family(bold())
 }
 
 fn install_fonts(ctx: &egui::Context) {
@@ -93,55 +95,55 @@ fn install_fonts(ctx: &egui::Context) {
     let mut style = (*ctx.style()).clone();
     style.spacing.item_spacing = Vec2::new(8.0, 8.0);
     style.spacing.button_padding = Vec2::new(12.0, 7.0);
-    style.spacing.interact_size = Vec2::new(36.0, 30.0);
+    style.spacing.interact_size = Vec2::new(36.0, 32.0);
     style.spacing.menu_margin = Margin::same(6);
     style.interaction.selectable_labels = false;
     let mut v = egui::Visuals::dark();
-    v.override_text_color = Some(TEXT);
-    v.panel_fill = BG;
-    v.window_fill = MODAL_BG;
-    v.window_stroke = Stroke::new(1.0_f32, BORDER_HI);
-    v.window_corner_radius = CornerRadius::same(14);
+    v.override_text_color = Some(TEXT_PRIMARY);
+    v.panel_fill = CANVAS;
+    v.window_fill = SURFACE_RAISED;
+    v.window_stroke = Stroke::new(1.0_f32, BORDER_CONTROL);
+    v.window_corner_radius = CornerRadius::same(RADIUS_LARGE);
     v.window_shadow = egui::Shadow {
-        offset: [0, 10],
-        blur: 34,
+        offset: [0, 8],
+        blur: 24,
         spread: 0,
-        color: Color32::from_black_alpha(130),
+        color: Color32::from_black_alpha(96),
     };
-    v.menu_corner_radius = CornerRadius::same(9);
-    v.extreme_bg_color = PANEL_DARK;
-    v.faint_bg_color = CARD_HOVER;
-    v.code_bg_color = PANEL_DARK;
-    v.hyperlink_color = CYAN;
+    v.menu_corner_radius = CornerRadius::same(RADIUS_MEDIUM);
+    v.extreme_bg_color = SURFACE_INPUT;
+    v.faint_bg_color = SURFACE_HOVER;
+    v.code_bg_color = SURFACE_INPUT;
+    v.hyperlink_color = ACCENT_TEXT;
     v.error_fg_color = DANGER;
-    v.warn_fg_color = AMBER;
-    v.selection.bg_fill = TEAL;
+    v.warn_fg_color = WARNING;
+    v.selection.bg_fill = ACCENT;
     v.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
-    v.widgets.noninteractive.bg_fill = CARD;
-    v.widgets.noninteractive.weak_bg_fill = CARD;
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER);
-    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT_SOFT);
-    v.widgets.noninteractive.corner_radius = CornerRadius::same(8);
-    v.widgets.inactive.bg_fill = CARD;
-    v.widgets.inactive.weak_bg_fill = CARD;
-    v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER);
-    v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT_SOFT);
-    v.widgets.inactive.corner_radius = CornerRadius::same(8);
-    v.widgets.hovered.bg_fill = CARD_HOVER;
-    v.widgets.hovered.weak_bg_fill = CARD_HOVER;
-    v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, BORDER_HI);
-    v.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, TEXT);
-    v.widgets.hovered.corner_radius = CornerRadius::same(8);
-    v.widgets.active.bg_fill = TEAL_DARK;
-    v.widgets.active.weak_bg_fill = TEAL_DARK;
-    v.widgets.active.bg_stroke = Stroke::new(1.0_f32, CYAN);
+    v.widgets.noninteractive.bg_fill = SURFACE;
+    v.widgets.noninteractive.weak_bg_fill = SURFACE;
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, HAIRLINE);
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT_SECONDARY);
+    v.widgets.noninteractive.corner_radius = CornerRadius::same(RADIUS_SMALL);
+    v.widgets.inactive.bg_fill = SURFACE_RAISED;
+    v.widgets.inactive.weak_bg_fill = SURFACE_RAISED;
+    v.widgets.inactive.bg_stroke = Stroke::NONE;
+    v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT_SECONDARY);
+    v.widgets.inactive.corner_radius = CornerRadius::same(RADIUS_SMALL);
+    v.widgets.hovered.bg_fill = SURFACE_HOVER;
+    v.widgets.hovered.weak_bg_fill = SURFACE_HOVER;
+    v.widgets.hovered.bg_stroke = Stroke::NONE;
+    v.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
+    v.widgets.hovered.corner_radius = CornerRadius::same(RADIUS_SMALL);
+    v.widgets.active.bg_fill = ACCENT_PRESSED;
+    v.widgets.active.weak_bg_fill = ACCENT_PRESSED;
+    v.widgets.active.bg_stroke = Stroke::NONE;
     v.widgets.active.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
-    v.widgets.active.corner_radius = CornerRadius::same(8);
-    v.widgets.open.bg_fill = CARD_HOVER;
-    v.widgets.open.weak_bg_fill = CARD_HOVER;
-    v.widgets.open.bg_stroke = Stroke::new(1.0_f32, BORDER_HI);
-    v.widgets.open.fg_stroke = Stroke::new(1.0_f32, TEXT);
-    v.widgets.open.corner_radius = CornerRadius::same(8);
+    v.widgets.active.corner_radius = CornerRadius::same(RADIUS_SMALL);
+    v.widgets.open.bg_fill = SURFACE_HOVER;
+    v.widgets.open.weak_bg_fill = SURFACE_HOVER;
+    v.widgets.open.bg_stroke = Stroke::NONE;
+    v.widgets.open.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
+    v.widgets.open.corner_radius = CornerRadius::same(RADIUS_SMALL);
     style.visuals = v;
     ctx.set_style(style);
 }
@@ -149,25 +151,7 @@ fn install_fonts(ctx: &egui::Context) {
 fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
     let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
-    Color32::from_rgb(
-        mix(a.r(), b.r()),
-        mix(a.g(), b.g()),
-        mix(a.b(), b.b()),
-    )
-}
-
-#[allow(dead_code)]
-fn detect_local_ipv4() -> String {
-    let Ok(socket) = UdpSocket::bind("0.0.0.0:0") else {
-        return "127.0.0.1".to_string();
-    };
-    if socket.connect("8.8.8.8:80").is_err() {
-        return "127.0.0.1".to_string();
-    }
-    socket
-        .local_addr()
-        .map(|a| a.ip().to_string())
-        .unwrap_or_else(|_| "127.0.0.1".to_string())
+    Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
 }
 
 fn format_bytes(n: u64) -> String {
@@ -195,163 +179,82 @@ fn initial_letters(name: &str) -> String {
         let b = words[1].chars().next().unwrap_or('?');
         format!("{a}{b}").to_uppercase()
     } else {
-        words
-            .first()
-            .map(|w| w.chars().take(2).collect::<String>())
-            .unwrap_or_else(|| "?".to_string())
-            .to_uppercase()
+        words.first().map(|w| w.chars().take(2).collect::<String>()).unwrap_or_else(|| "?".to_string()).to_uppercase()
     }
 }
 
-fn avatar_color(ip: &str, fallback: usize) -> Color32 {
-    let palette = [
-        Color32::from_rgb(124, 77, 255),
-        Color32::from_rgb(222, 75, 183),
-        Color32::from_rgb(0, 173, 204),
-        Color32::from_rgb(255, 130, 92),
-        Color32::from_rgb(0, 183, 143),
-        Color32::from_rgb(164, 102, 255),
-    ];
-    let octet = ip
-        .split('.')
-        .next_back()
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(fallback);
-    palette[octet % palette.len()]
+// Identity never relies on a rainbow palette: neutral circles with restrained
+// initials keep the roster calm; the owner accent is applied by the row.
+fn avatar_color(_ip: &str, _fallback: usize) -> Color32 {
+    AVATAR_BG
 }
 
 struct PowerPalette {
-    outer: Color32,
-    rim: Color32,
-    dark: Color32,
-    light: Color32,
+    fill: Color32,
+    icon: Color32,
 }
 
-fn power_palette(state: &str) -> PowerPalette {
+fn power_palette(state: &str, hovered: bool) -> PowerPalette {
     match state {
         "connected" => PowerPalette {
-            outer: Color32::from_rgb(43, 25, 77),
-            rim: Color32::from_rgb(190, 148, 255),
-            dark: Color32::from_rgb(90, 38, 206),
-            light: Color32::from_rgb(190, 134, 255),
+            fill: if hovered { ACCENT_HOVER } else { ACCENT_PRESSED },
+            icon: Color32::WHITE,
         },
         "connecting" | "starting" | "reconnecting" => PowerPalette {
-            outer: Color32::from_rgb(66, 48, 28),
-            rim: Color32::from_rgb(216, 172, 110),
-            dark: Color32::from_rgb(158, 105, 38),
-            light: Color32::from_rgb(255, 202, 95),
+            fill: WARNING_TINT,
+            icon: WARNING,
         },
         "error" => PowerPalette {
-            outer: Color32::from_rgb(69, 28, 41),
-            rim: Color32::from_rgb(212, 128, 148),
-            dark: Color32::from_rgb(146, 43, 68),
-            light: Color32::from_rgb(255, 110, 138),
+            fill: DANGER_TINT,
+            icon: DANGER,
         },
         _ => PowerPalette {
-            outer: Color32::from_rgb(54, 31, 85),
-            rim: Color32::from_rgb(171, 128, 224),
-            dark: Color32::from_rgb(108, 44, 190),
-            light: Color32::from_rgb(191, 107, 255),
+            fill: if hovered { SURFACE_HOVER } else { SURFACE_RAISED },
+            icon: TEXT_SECONDARY,
         },
     }
 }
 
+// Flat tonal power control. No gradients, glows, inner rim or glow animation.
 fn paint_power_button(painter: &egui::Painter, rect: Rect, state: &str, hovered: bool) {
-    let palette = power_palette(state);
+    let palette = power_palette(state, hovered);
     let center = rect.center();
     let outer = rect.width().min(rect.height()) * 0.5;
-    painter.circle_filled(center, outer, palette.outer);
-    painter.circle_stroke(
-        center,
-        outer - 1.5,
-        Stroke::new(2.0_f32, palette.rim),
-    );
-    if hovered {
-        painter.circle_stroke(center, outer + 1.0, Stroke::new(2.0_f32, palette.light.gamma_multiply(0.65)));
-    }
-    let inner = outer - 7.0;
-    let steps = 26;
-    for i in 0..steps {
-        let t = i as f32 / (steps - 1) as f32;
-        let radius = inner * (1.0 - t * 0.88);
-        let color = lerp_color(palette.dark, palette.light, t);
-        let shifted = center + Vec2::new(-t * 2.5, -t * 3.0);
-        painter.circle_filled(shifted, radius, color);
-    }
-    let icon_color = Color32::from_rgb(250, 251, 253);
-    let stroke = Stroke::new(4.2_f32, icon_color);
-    let c = center + Vec2::new(0.0, 1.0);
-    let r = 17.0;
-    let mut points = Vec::new();
-    for i in 0..=42 {
-        let t = i as f32 / 42.0;
-        let angle = (-54.0_f32).to_radians() + t * 288.0_f32.to_radians();
+    painter.circle_filled(center, outer, palette.fill);
+    let c = center + Vec2::new(0.0, 0.5);
+    let r = outer * 0.31;
+    let stroke = Stroke::new(3.0_f32, palette.icon);
+    let mut points = Vec::with_capacity(33);
+    for i in 0..=32 {
+        let angle = (-54.0_f32 + 288.0 * i as f32 / 32.0).to_radians();
         points.push(c + Vec2::new(angle.cos() * r, angle.sin() * r));
     }
     painter.add(Shape::line(points, stroke));
-    let top = c + Vec2::new(0.0, -23.0);
-    let bottom = c + Vec2::new(0.0, 1.5);
-    painter.line_segment([top, bottom], Stroke::new(4.4_f32, icon_color));
-    painter.circle_filled(top, 2.2, icon_color);
-    painter.circle_filled(bottom, 2.2, icon_color);
+    painter.line_segment(
+        [Pos2::new(c.x, c.y - r * 1.28), Pos2::new(c.x, c.y + r * 0.10)],
+        Stroke::new(3.2_f32, palette.icon),
+    );
 }
 
+// Flat in-app brand tile: muted violet square, white bolt, no glow or sparkle.
 fn paint_brand_logo(painter: &egui::Painter, rect: Rect) {
     let map = |p: (f32, f32)| rect.left_top() + Vec2::new(p.0 * rect.width(), p.1 * rect.height());
-    let radius = (rect.width().min(rect.height()) * 0.29).round() as u8;
-    // Violet neon tile: soft outer glow, saturated body and glass highlight.
-    painter.rect_filled(rect.expand(1.4), CornerRadius::same(radius + 2), Color32::from_rgba_unmultiplied(169, 112, 255, 38));
-    painter.rect_filled(rect, CornerRadius::same(radius), Color32::from_rgb(139, 64, 246));
-    let glass = Rect::from_min_max(
-        rect.min + Vec2::new(2.0, 1.5),
-        Pos2::new(rect.max.x - 2.0, rect.top() + rect.height() * 0.48),
-    );
-    painter.rect_filled(glass, CornerRadius::same(radius.saturating_sub(2)), Color32::from_rgba_unmultiplied(255, 255, 255, 24));
-    painter.rect_stroke(rect, CornerRadius::same(radius), Stroke::new(1.3_f32, Color32::from_rgb(214, 178, 255)), StrokeKind::Inside);
-
-    // Bold white lightning bolt. Four convex triangles tessellate the classic
-    // Feather-style zap without relying on concave polygon filling.
+    let radius = (rect.width().min(rect.height()) * 0.25).round() as u8;
+    painter.rect_filled(rect, CornerRadius::same(radius), ACCENT_PRESSED);
     let triangles: [[(f32, f32); 3]; 4] = [
-        [(0.5000, 0.428), (0.5433, 0.140), (0.1100, 0.572)],
-        [(0.5000, 0.428), (0.1100, 0.572), (0.5000, 0.572)],
-        [(0.5000, 0.572), (0.4567, 0.860), (0.8900, 0.428)],
-        [(0.5000, 0.572), (0.8900, 0.428), (0.5000, 0.428)],
+        [(0.50, 0.43), (0.57, 0.14), (0.13, 0.57)],
+        [(0.50, 0.43), (0.13, 0.57), (0.50, 0.57)],
+        [(0.50, 0.57), (0.43, 0.86), (0.87, 0.43)],
+        [(0.50, 0.57), (0.87, 0.43), (0.50, 0.43)],
     ];
-    let shadow = Vec2::new(0.0, 1.15);
-    for tri in &triangles {
-        let pts: Vec<Pos2> = tri.iter().map(|p| map(*p) + shadow).collect();
-        painter.add(Shape::convex_polygon(pts, Color32::from_rgba_unmultiplied(54, 16, 120, 105), Stroke::NONE));
-    }
     for tri in &triangles {
         let pts: Vec<Pos2> = tri.iter().map(|p| map(*p)).collect();
-        painter.add(Shape::convex_polygon(pts, Color32::from_rgb(255, 255, 255), Stroke::NONE));
+        painter.add(Shape::convex_polygon(pts, Color32::WHITE, Stroke::NONE));
     }
-
-    // Tiny neon-mint four-point spark in the upper-right, matching radrust.ico.
-    let spark = map((0.79, 0.225));
-    let r = rect.width() * 0.125;
-    let inner = r * 0.25;
-    painter.circle_filled(spark, r * 1.35, Color32::from_rgba_unmultiplied(0, 245, 157, 32));
-    let star_color = Color32::from_rgb(0, 245, 157);
-    let horizontal = vec![
-        spark + Vec2::new(r, 0.0),
-        spark + Vec2::new(0.0, inner),
-        spark + Vec2::new(-r, 0.0),
-        spark + Vec2::new(0.0, -inner),
-    ];
-    let vertical = vec![
-        spark + Vec2::new(inner, 0.0),
-        spark + Vec2::new(0.0, r),
-        spark + Vec2::new(-inner, 0.0),
-        spark + Vec2::new(0.0, -r),
-    ];
-    painter.add(Shape::convex_polygon(horizontal, star_color, Stroke::NONE));
-    painter.add(Shape::convex_polygon(vertical, star_color, Stroke::NONE));
-    painter.circle_filled(spark, r * 0.22, Color32::from_rgb(238, 255, 249));
 }
 
-// Custom-painted button helper: colours, font and sizing are explicit so the
-// call sites read like a small design-system recipe instead of hidden state.
+// Flat buttons with one unambiguous state change. The stroke parameter remains
+// for compatibility; primary and secondary buttons intentionally omit it.
 #[allow(clippy::too_many_arguments)]
 fn painted_button(
     ui: &mut Ui,
@@ -362,27 +265,22 @@ fn painted_button(
     hover_fill: Color32,
     text_color: Color32,
     font: FontId,
-    stroke: Option<Stroke>,
+    _stroke: Option<Stroke>,
     enabled: bool,
 ) -> Response {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), sense);
     let hovered = enabled && response.hovered();
     let bg = if !enabled {
-        Color32::from_rgb(39, 36, 51)
+        SURFACE_RAISED
     } else if hovered {
         hover_fill
     } else {
         fill
     };
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, CornerRadius::same(9), bg);
-    if let Some(stroke) = stroke {
-        if enabled {
-            painter.rect_stroke(rect, CornerRadius::same(9), stroke, StrokeKind::Inside);
-        }
-    }
-    let fg = if enabled { text_color } else { FAINT };
+    painter.rect_filled(rect, CornerRadius::same(RADIUS_SMALL), bg);
+    let fg = if enabled { text_color } else { TEXT_MUTED };
     let galley = painter.layout_no_wrap(label.to_string(), font, fg);
     painter.galley(rect.center() - galley.size() / 2.0, galley, fg);
     if enabled {
@@ -394,9 +292,9 @@ fn painted_button(
 
 fn text_input<'a>(value: &'a mut String, hint: &str, font_size: f32) -> TextEdit<'a> {
     TextEdit::singleline(value)
-        .hint_text(RichText::new(hint).size(font_size).color(FAINT))
+        .hint_text(RichText::new(hint).size(font_size).color(TEXT_MUTED))
         .font(regular_font(font_size))
-        .text_color(TEXT)
-        .margin(Margin::symmetric(11, 9))
+        .text_color(TEXT_PRIMARY)
+        .margin(Margin::symmetric(12, 10))
         .desired_width(f32::INFINITY)
 }

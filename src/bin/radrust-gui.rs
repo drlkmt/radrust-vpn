@@ -9,7 +9,6 @@
 
 use std::collections::HashSet;
 use std::ffi::c_void;
-use std::net::UdpSocket;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -28,16 +27,15 @@ include!("radrust_gui/theme.rs");
 // Hierarchy through geometry: the room is the primary container, while
 // participants live in a shorter, borderless and indented list inside it.
 const ROOM_HEADER_H: f32 = 52.0;
-const ROOM_HEADER_PAD_Y: f32 = 7.0;
-const ROOM_AVATAR_D: f32 = 32.0;
-const PEER_LIST_INSET_LEFT: f32 = 30.0;
+const ROOM_HEADER_PAD_Y: f32 = 6.0;
+const ROOM_AVATAR_D: f32 = 28.0;
+const PEER_LIST_INSET_LEFT: f32 = 12.0;
 const PEER_LIST_INSET_RIGHT: f32 = 12.0;
-const PEER_RAIL_X: f32 = 18.0;
-const PEER_ROW_H: f32 = 44.0;
-const PEER_AVATAR_D: f32 = 26.0;
-const PEER_AVATAR_GAP: f32 = 9.0;
+const PEER_ROW_H: f32 = 48.0;
+const PEER_AVATAR_D: f32 = 28.0;
+const PEER_AVATAR_GAP: f32 = 10.0;
 const PEER_LINE_H: f32 = 19.0;
-const PEER_RIGHT_W: f32 = 136.0;
+const PEER_RIGHT_W: f32 = 112.0;
 const PEER_ROW_EDGE_PAD: f32 = 8.0;
 
 fn rooms_word(n: usize) -> &'static str {
@@ -82,7 +80,11 @@ struct AddForm {
     error: Option<String>,
 }
 
-const COPY_FX_DURATION: Duration = Duration::from_millis(950);
+// Copy feedback is a single restrained colour confirmation: hold bright green,
+// then let only the address return to its neutral colour.
+const COPY_FEEDBACK_HOLD: Duration = Duration::from_millis(850);
+const COPY_FEEDBACK_FADE: Duration = Duration::from_millis(120);
+const COPY_FX_DURATION: Duration = Duration::from_millis(970);
 
 struct CopyFeedback {
     room_id: String,
@@ -98,26 +100,10 @@ enum ToastTone {
 }
 
 impl ToastTone {
-    fn accent(self) -> Color32 {
-        match self {
-            Self::Info => CYAN_HI,
-            Self::Success => GREEN,
-            Self::Warning => AMBER,
-        }
-    }
-
-    fn background(self) -> Color32 {
-        match self {
-            Self::Info => Color32::from_rgb(40, 30, 68),
-            Self::Success => Color32::from_rgb(17, 46, 46),
-            Self::Warning => Color32::from_rgb(55, 42, 22),
-        }
-    }
-
     fn duration(self) -> Duration {
         match self {
-            Self::Success | Self::Info => Duration::from_millis(3_100),
-            Self::Warning => Duration::from_millis(4_600),
+            Self::Success | Self::Info => Duration::from_millis(2_400),
+            Self::Warning => Duration::from_millis(4_000),
         }
     }
 }
@@ -127,15 +113,6 @@ struct Toast {
     message: String,
     tone: ToastTone,
     started: Instant,
-}
-
-#[derive(Clone, Copy)]
-enum MenuIcon {
-    Copy,
-    Pulse,
-    Packets,
-    Bolt,
-    EyeOff,
 }
 
 #[derive(Clone, Copy)]
@@ -160,29 +137,6 @@ struct PeerRow<'a> {
     diagnostic: Option<&'a PeerDiagnostic>,
 }
 
-/// Four ascending signal bars + colour scale, inspired by the ping_1bar…
-/// ping_4bar widgets found in Radmin VPN's CNodeWidget. Thresholds are our own
-/// modern latency bands rather than a claim about Radmin's private constants.
-fn latency_quality(latency_ms: Option<u32>) -> (usize, Color32) {
-    match latency_ms {
-        None => (0, FAINT),
-        Some(ms) if ms <= 35 => (4, GREEN),
-        Some(ms) if ms <= 75 => (3, Color32::from_rgb(103, 201, 255)),
-        Some(ms) if ms <= 140 => (2, AMBER),
-        Some(_) => (1, DANGER),
-    }
-}
-
-fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
-    let t = ((value - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-fn ease_out_cubic(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    1.0 - (1.0 - t).powi(3)
-}
-
 fn with_alpha(color: Color32, alpha: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(
         color.r(),
@@ -192,77 +146,17 @@ fn with_alpha(color: Color32, alpha: f32) -> Color32 {
     )
 }
 
-/// Draw a compact check whose two strokes can be revealed with progress 0..1.
-fn paint_check_mark(
-    painter: &egui::Painter,
-    center: Pos2,
-    size: f32,
-    progress: f32,
-    color: Color32,
-) {
+/// A small, crisp check shared by copy confirmation and successful checks.
+fn paint_check_mark(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
     let first = center + Vec2::new(-0.42 * size, 0.02 * size);
     let elbow = center + Vec2::new(-0.10 * size, 0.33 * size);
     let end = center + Vec2::new(0.46 * size, -0.32 * size);
-    let stroke = Stroke::new((size * 0.17).max(1.5), color);
-    let first_p = (progress / 0.42).clamp(0.0, 1.0);
-    if first_p > 0.0 {
-        painter.line_segment([first, first + (elbow - first) * first_p], stroke);
-    }
-    let second_p = ((progress - 0.42) / 0.58).clamp(0.0, 1.0);
-    if second_p > 0.0 {
-        painter.line_segment([elbow, elbow + (end - elbow) * second_p], stroke);
-    }
+    let stroke = Stroke::new((size * 0.17).max(1.45), color);
+    painter.line_segment([first, elbow], stroke);
+    painter.line_segment([elbow, end], stroke);
 }
 
-fn paint_menu_icon(painter: &egui::Painter, rect: Rect, icon: MenuIcon, color: Color32) {
-    let c = rect.center();
-    let stroke = Stroke::new(1.5_f32, color);
-    match icon {
-        MenuIcon::Copy => {
-            let back = Rect::from_center_size(c + Vec2::new(-2.6, -2.6), Vec2::splat(8.5));
-            let front = Rect::from_center_size(c + Vec2::new(2.4, 2.4), Vec2::splat(8.5));
-            painter.rect_stroke(back, CornerRadius::same(2), stroke, StrokeKind::Inside);
-            painter.rect_filled(front, CornerRadius::same(2), CARD);
-            painter.rect_stroke(front, CornerRadius::same(2), stroke, StrokeKind::Inside);
-        }
-        MenuIcon::Pulse => {
-            painter.circle_stroke(c, 6.2, stroke);
-            painter.circle_filled(c, 1.7, color);
-            painter.line_segment([c, c + Vec2::new(3.5, -4.5)], stroke);
-            painter.circle_stroke(c, 2.8, Stroke::new(1.0_f32, with_alpha(color, 0.55)));
-        }
-        MenuIcon::Packets => {
-            for (y, w) in [(-4.5_f32, 7.5_f32), (0.0, 10.5), (4.5, 6.0)] {
-                let left = c + Vec2::new(-7.0, y);
-                painter.line_segment([left, left + Vec2::new(w, 0.0)], stroke);
-                painter.circle_filled(left, 1.5, color);
-            }
-            painter.line_segment(
-                [c + Vec2::new(2.0, 4.5), c + Vec2::new(6.0, 4.5)],
-                Stroke::new(1.2_f32, with_alpha(color, 0.55)),
-            );
-        }
-        MenuIcon::Bolt => {
-            let points = vec![
-                c + Vec2::new(-1.2, -7.0),
-                c + Vec2::new(3.6, -1.0),
-                c + Vec2::new(0.6, -1.0),
-                c + Vec2::new(1.6, 7.0),
-                c + Vec2::new(-3.8, 0.3),
-                c + Vec2::new(-0.4, 0.3),
-                c + Vec2::new(-1.2, -7.0),
-            ];
-            painter.add(Shape::line(points, Stroke::new(1.45_f32, color)));
-        }
-        MenuIcon::EyeOff => {
-            let eye = Rect::from_center_size(c, Vec2::new(14.0, 8.5));
-            painter.rect_stroke(eye, CornerRadius::same(4), stroke, StrokeKind::Inside);
-            painter.circle_filled(c, 1.8, color);
-            painter.line_segment([c + Vec2::new(-6.5, 6.0), c + Vec2::new(6.5, -6.0)], stroke);
-        }
-    }
-}
-
+// Completion uses a plain line glyph, without coloured badge circles or glows.
 fn paint_completion_glyph(
     painter: &egui::Painter,
     rect: Rect,
@@ -270,27 +164,25 @@ fn paint_completion_glyph(
     tone: Color32,
 ) {
     let c = rect.center();
-    let r = rect.width().min(rect.height()) * 0.34;
-    let dark = Color32::from_rgb(17, 15, 24);
-    painter.circle_filled(c, r, tone);
-    let stroke = Stroke::new((r * 0.21).max(1.35), dark);
+    let r = rect.width().min(rect.height()) * 0.30;
+    let stroke = Stroke::new(1.6_f32.max(r * 0.20), tone);
     match phase {
-        DiagnosticPhase::Passed => paint_check_mark(painter, c, r * 1.25, 1.0, dark),
+        DiagnosticPhase::Passed => paint_check_mark(painter, c, r * 1.55, tone),
         DiagnosticPhase::Partial => {
             painter.line_segment(
-                [c + Vec2::new(0.0, -r * 0.55), c + Vec2::new(0.0, r * 0.12)],
+                [c + Vec2::new(0.0, -r * 0.72), c + Vec2::new(0.0, r * 0.12)],
                 stroke,
             );
-            painter.circle_filled(c + Vec2::new(0.0, r * 0.48), stroke.width * 0.58, dark);
+            painter.circle_filled(c + Vec2::new(0.0, r * 0.68), stroke.width * 0.52, tone);
         }
         DiagnosticPhase::Failed => {
-            let s = r * 0.42;
+            let s = r * 0.58;
             painter.line_segment([c + Vec2::new(-s, -s), c + Vec2::new(s, s)], stroke);
             painter.line_segment([c + Vec2::new(s, -s), c + Vec2::new(-s, s)], stroke);
         }
         DiagnosticPhase::Cancelled => {
             painter.line_segment(
-                [c + Vec2::new(-r * 0.42, 0.0), c + Vec2::new(r * 0.42, 0.0)],
+                [c + Vec2::new(-r * 0.58, 0.0), c + Vec2::new(r * 0.58, 0.0)],
                 stroke,
             );
         }
@@ -298,51 +190,10 @@ fn paint_completion_glyph(
     }
 }
 
-fn paint_toast_icon(painter: &egui::Painter, rect: Rect, tone: ToastTone, alpha: f32) {
-    let accent = tone.accent();
-    let c = rect.center();
-    let r = rect.width().min(rect.height()) * 0.36;
-    let dark = Color32::from_rgb(17, 15, 24);
-    painter.circle_filled(c, r, with_alpha(accent, alpha));
-    match tone {
-        ToastTone::Info => {
-            painter.circle_filled(
-                c - Vec2::new(0.0, r * 0.38),
-                r * 0.12,
-                with_alpha(dark, alpha),
-            );
-            painter.line_segment(
-                [c + Vec2::new(0.0, -r * 0.12), c + Vec2::new(0.0, r * 0.48)],
-                Stroke::new((r * 0.25).max(1.5), with_alpha(dark, alpha)),
-            );
-        }
-        ToastTone::Success => {
-            paint_check_mark(painter, c, r * 1.28, 1.0, with_alpha(dark, alpha));
-        }
-        ToastTone::Warning => {
-            let stroke = Stroke::new((r * 0.23).max(1.4), with_alpha(dark, alpha));
-            painter.line_segment(
-                [c + Vec2::new(0.0, -r * 0.52), c + Vec2::new(0.0, r * 0.12)],
-                stroke,
-            );
-            painter.circle_filled(
-                c + Vec2::new(0.0, r * 0.48),
-                stroke.width * 0.58,
-                with_alpha(dark, alpha),
-            );
-        }
-    }
-}
-
-fn menu_item(
-    ui: &mut Ui,
-    label: &str,
-    icon: MenuIcon,
-    enabled: bool,
-    shortcut: Option<&str>,
-) -> Response {
+// Plain text menu rows: neutral hover fill, no coloured icons or accent bars.
+fn menu_item(ui: &mut Ui, label: &str, enabled: bool, shortcut: Option<&str>) -> Response {
     let (rect, response) = ui.allocate_exact_size(
-        Vec2::new(230.0, 29.0),
+        Vec2::new(220.0, 30.0),
         if enabled {
             Sense::click()
         } else {
@@ -350,48 +201,30 @@ fn menu_item(
         },
     );
     let hovered = enabled && response.hovered();
-    let color = if !enabled {
-        FAINT
-    } else if hovered {
-        Color32::WHITE
-    } else {
-        MENU_TEXT
-    };
-    let painter = ui.painter();
     if hovered {
-        painter.rect_filled(rect, CornerRadius::same(7), Color32::from_rgb(51, 38, 80));
-        let accent = Rect::from_min_size(
-            Pos2::new(rect.left() + 1.0, rect.top() + 6.0),
-            Vec2::new(2.5, rect.height() - 12.0),
-        );
-        painter.rect_filled(accent, CornerRadius::same(1), GREEN);
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(RADIUS_SMALL), SURFACE_HOVER);
     }
-    let icon_rect = Rect::from_center_size(
-        Pos2::new(rect.left() + 18.0, rect.center().y),
-        Vec2::splat(18.0),
-    );
-    let icon_color = if !enabled {
-        FAINT
-    } else if hovered {
-        CYAN_HI
-    } else {
-        CYAN
-    };
-    paint_menu_icon(painter, icon_rect, icon, icon_color);
-    painter.text(
-        Pos2::new(rect.left() + 36.0, rect.center().y),
+    ui.painter().text(
+        Pos2::new(rect.left() + 10.0, rect.center().y),
         Align2::LEFT_CENTER,
         label,
         regular_font(12.5),
-        color,
+        if !enabled {
+            TEXT_MUTED
+        } else if hovered {
+            TEXT_PRIMARY
+        } else {
+            TEXT_SECONDARY
+        },
     );
     if let Some(shortcut) = shortcut {
-        painter.text(
+        ui.painter().text(
             Pos2::new(rect.right() - 10.0, rect.center().y),
             Align2::RIGHT_CENTER,
             shortcut,
-            FontId::monospace(9.5),
-            FAINT,
+            FontId::monospace(10.0),
+            TEXT_MUTED,
         );
     }
     if enabled {
@@ -409,91 +242,8 @@ fn rtt_text(ms: u32) -> String {
     }
 }
 
-fn paint_diagnostic_route(ui: &mut Ui, route: Option<DiagnosticRoute>) {
-    let Some(route) = route else { return };
-    let (label, fill, stroke, color) = match route {
-        DiagnosticRoute::Direct => (
-            "P2P",
-            Color32::from_rgb(68, 38, 120),
-            Color32::from_rgb(169, 112, 255),
-            Color32::from_rgb(218, 190, 255),
-        ),
-        DiagnosticRoute::Relay => (
-            "relay",
-            Color32::from_rgb(44, 41, 58),
-            Color32::from_rgb(91, 82, 115),
-            Color32::from_rgb(180, 171, 200),
-        ),
-        DiagnosticRoute::Mixed => (
-            "P2P + relay",
-            Color32::from_rgb(53, 39, 83),
-            Color32::from_rgb(145, 70, 255),
-            CYAN_HI,
-        ),
-    };
-    let width = if matches!(route, DiagnosticRoute::Mixed) {
-        80.0
-    } else {
-        48.0
-    };
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 18.0), Sense::hover());
-    ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
-    ui.painter().rect_stroke(
-        rect,
-        CornerRadius::same(6),
-        Stroke::new(1.0_f32, stroke),
-        StrokeKind::Inside,
-    );
-    ui.painter().text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        label,
-        semibold_font(9.0),
-        color,
-    );
-    response.on_hover_text(match route {
-        DiagnosticRoute::Direct => "Ответы пришли по прямому P2P-каналу",
-        DiagnosticRoute::Relay => "Ответы пришли через relay хаба",
-        DiagnosticRoute::Mixed => "Во время проверки использовались и P2P, и relay",
-    });
-}
-
 fn paint_route_badge(ui: &mut Ui, mode: &str, attempts: u32, next_retry_at_ms: Option<u64>) {
     let direct = mode == "direct";
-    let (badge_rect, badge_resp) = ui.allocate_exact_size(Vec2::new(44.0, 19.0), Sense::hover());
-    ui.painter().rect_filled(
-        badge_rect,
-        CornerRadius::same(6),
-        if direct {
-            Color32::from_rgb(68, 38, 120)
-        } else {
-            Color32::from_rgb(44, 41, 58)
-        },
-    );
-    ui.painter().rect_stroke(
-        badge_rect,
-        CornerRadius::same(6),
-        Stroke::new(
-            1.0_f32,
-            if direct {
-                Color32::from_rgb(169, 112, 255)
-            } else {
-                Color32::from_rgb(91, 82, 115)
-            },
-        ),
-        StrokeKind::Inside,
-    );
-    ui.painter().text(
-        badge_rect.center(),
-        Align2::CENTER_CENTER,
-        if direct { "P2P" } else { "relay" },
-        semibold_font(9.5),
-        if direct {
-            Color32::from_rgb(218, 190, 255)
-        } else {
-            Color32::from_rgb(180, 171, 200)
-        },
-    );
     let hint = if direct {
         "Прямое зашифрованное соединение с участником, минуя хаб".to_string()
     } else if attempts == 0 {
@@ -501,129 +251,85 @@ fn paint_route_badge(ui: &mut Ui, mode: &str, attempts: u32, next_retry_at_ms: O
     } else if let Some(next_at) = next_retry_at_ms {
         let remaining_ms = next_at.saturating_sub(radrust::util::now_ms());
         let seconds = remaining_ms.div_ceil(1000).max(1);
-        format!(
-            "P2P пока недоступен: попытка №{attempts}, следующая примерно через {seconds} с. Трафик идёт через relay хаба."
-        )
+        format!("P2P пока недоступен: попытка №{attempts}, следующая примерно через {seconds} с. Трафик идёт через relay хаба.")
     } else {
         format!(
             "Идёт попытка прямого P2P-соединения №{attempts}; трафик пока идёт через relay хаба."
         )
     };
-    badge_resp.on_hover_text(hint);
+    ui.label(label_semi(
+        if direct { "P2P" } else { "relay" },
+        9.8,
+        TEXT_SECONDARY,
+    ))
+    .on_hover_text(hint);
 }
 
-fn paint_latency_bars(ui: &mut Ui, latency_ms: Option<u32>) -> Response {
-    let (bars, response) = ui.allocate_exact_size(Vec2::new(23.0, 21.0), Sense::hover());
-    let (lit, color) = latency_quality(latency_ms);
-    let heights = [6.0_f32, 10.0, 14.0, 18.0];
-    for (index, height) in heights.iter().enumerate() {
-        let x = bars.left() + index as f32 * 6.0;
-        let bar = Rect::from_min_max(
-            Pos2::new(x, bars.bottom() - height),
-            Pos2::new(x + 4.0, bars.bottom()),
-        );
-        ui.painter().rect_filled(
-            bar,
-            CornerRadius::same(2),
-            if index < lit {
-                color
-            } else {
-                Color32::from_rgb(48, 44, 64)
-            },
-        );
-    }
-    response
-}
-
+// One quiet trend line, with no frame, fill, dot or decorative baseline.
 fn paint_latency_sparkline(ui: &mut Ui, latency_ms: Option<u32>, history: &[u16]) -> Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(62.0, 25.0), Sense::hover());
-    let painter = ui.painter();
-    let stale = latency_ms.is_none();
-    let (_, quality_color) = latency_quality(latency_ms);
-    let line_color = if stale {
-        Color32::from_rgb(96, 86, 118)
-    } else {
-        quality_color
-    };
-    painter.rect_filled(rect, CornerRadius::same(6), Color32::from_rgb(10, 9, 16));
-    painter.rect_stroke(
-        rect,
-        CornerRadius::same(6),
-        Stroke::new(1.0_f32, Color32::from_rgb(53, 45, 72)),
-        StrokeKind::Inside,
-    );
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(52.0, 20.0), Sense::hover());
     if history.is_empty() {
-        let mid = rect.center().y;
-        let mut x = rect.left() + 7.0;
-        while x < rect.right() - 6.0 {
-            painter.line_segment(
-                [
-                    Pos2::new(x, mid),
-                    Pos2::new((x + 2.5).min(rect.right() - 6.0), mid),
-                ],
-                Stroke::new(1.0_f32, Color32::from_rgb(58, 50, 78)),
-            );
-            x += 5.0;
-        }
+        return response;
+    }
+    let painter = ui.painter();
+    let line_color = match latency_ms {
+        Some(ms) if ms > 140 => DANGER,
+        Some(ms) if ms > 75 => WARNING,
+        _ => TEXT_MUTED,
+    };
+    let inner = rect.shrink2(Vec2::new(3.0, 5.0));
+    let max_value = history.iter().copied().max().unwrap_or(0).max(10) as f32;
+    let count = history.len();
+    let step = if count > 1 {
+        inner.width() / (count - 1) as f32
     } else {
-        let inner = rect.shrink2(Vec2::new(6.0, 5.0));
-        // Auto-scale for visibility: local/LAN RTTs of 1–5 ms still produce a
-        // readable curve instead of sticking to the bottom axis.
-        let max_value = history.iter().copied().max().unwrap_or(0).max(10) as f32;
-        let count = history.len();
-        let step = if count > 1 {
-            inner.width() / (count - 1) as f32
-        } else {
-            0.0
-        };
-        let to_point = |index: usize, value: u16| -> Pos2 {
-            let x = inner.left() + index as f32 * step;
-            let normalized = (value as f32 / max_value).clamp(0.0, 1.0);
-            Pos2::new(x, inner.bottom() - normalized * inner.height())
-        };
-        if count >= 2 {
-            let points: Vec<Pos2> = history
-                .iter()
-                .enumerate()
-                .map(|(i, value)| to_point(i, *value))
-                .collect();
-            // Faint baseline and crisp RTT curve.
-            painter.line_segment(
-                [
-                    Pos2::new(inner.left(), inner.bottom()),
-                    Pos2::new(inner.right(), inner.bottom()),
-                ],
-                Stroke::new(0.7_f32, Color32::from_rgb(48, 39, 66)),
-            );
-            painter.add(Shape::line(points, Stroke::new(1.5_f32, line_color)));
-        }
-        let last = to_point(count - 1, history[count - 1]);
-        painter.circle_filled(last, 2.2, line_color);
+        0.0
+    };
+    let to_point = |index: usize, value: u16| -> Pos2 {
+        let x = inner.left() + index as f32 * step;
+        let normalized = (value as f32 / max_value).clamp(0.0, 1.0);
+        Pos2::new(x, inner.bottom() - normalized * inner.height())
+    };
+    if count >= 2 {
+        let points: Vec<Pos2> = history
+            .iter()
+            .enumerate()
+            .map(|(i, v)| to_point(i, *v))
+            .collect();
+        painter.add(Shape::line(points, Stroke::new(1.25_f32, line_color)));
+    } else {
+        painter.circle_filled(to_point(0, history[0]), 1.4, line_color);
     }
     response
 }
 
-/// Right-to-left layout: [sparkline] [4 signal bars] [numeric ms].
+/// Right-to-left: quiet trend line and one numeric RTT. Redundant bar meters
+/// and their coloured scale were removed; only warning/poor values use colour.
 fn paint_latency_readout(ui: &mut Ui, latency_ms: Option<u32>, history: &[u16]) {
-    let (_, color) = latency_quality(latency_ms);
+    let color = match latency_ms {
+        None => TEXT_MUTED,
+        Some(ms) if ms > 140 => DANGER,
+        Some(ms) if ms > 75 => WARNING,
+        Some(_) => TEXT_SECONDARY,
+    };
     let text = match latency_ms {
         Some(0) => "<1 мс".to_string(),
         Some(ms) => format!("{ms} мс"),
         None => "…".to_string(),
     };
     let detail = match latency_ms {
-        Some(ms) => format!("Задержка ответа до участника: {ms} мс (RTT). Шкала: ≤35 мс — отлично, ≤75 — хорошо, ≤140 — средне, выше — плохо."),
+        Some(ms) => format!("Задержка ответа до участника: {ms} мс (RTT). Шкала: ≤75 мс — норма, ≤140 — повышенная, выше — плохая."),
         None => "Ожидаем ответ на проверку задержки (RTT) до участника…".to_string(),
     };
-    ui.label(label_semi(text, 11.5, color))
+    ui.label(label_regular(text, 11.5, color))
         .on_hover_text(&detail);
-    ui.add_space(3.0);
-    paint_latency_bars(ui, latency_ms).on_hover_text(&detail);
-    ui.add_space(4.0);
-    paint_latency_sparkline(ui, latency_ms, history).on_hover_text(format!(
-        "{detail}\nГрафик: последние {} измерений.",
-        history.len().min(24)
-    ));
+    if !history.is_empty() {
+        ui.add_space(6.0);
+        paint_latency_sparkline(ui, latency_ms, history).on_hover_text(format!(
+            "{detail}\nГрафик: последние {} измерений.",
+            history.len().min(24)
+        ));
+    }
 }
 
 struct RadRustApp {
@@ -712,7 +418,7 @@ impl RadRustApp {
             peer_ip: peer_ip.to_string(),
             started: Instant::now(),
         });
-        self.toast_tone(ToastTone::Success, format!("IP {peer_ip} скопирован"));
+        ctx.request_repaint_after(COPY_FEEDBACK_HOLD);
     }
 
     fn copy_room_address(&mut self, ctx: &egui::Context, address: &str) {
@@ -816,10 +522,10 @@ impl RadRustApp {
 
     fn status_info(&self) -> (&'static str, Color32) {
         match self.aggregate_state() {
-            "connected" => ("В сети", GREEN_DARK),
-            "connecting" => ("Подключение…", Color32::from_rgb(155, 103, 32)),
-            "error" => ("Ошибка", Color32::from_rgb(154, 42, 66)),
-            _ => ("Не в сети", TEAL_DARK),
+            "connected" => ("В сети", SUCCESS),
+            "connecting" => ("Подключение…", WARNING),
+            "error" => ("Ошибка", DANGER),
+            _ => ("Не в сети", TEXT_MUTED),
         }
     }
 
@@ -829,11 +535,11 @@ impl RadRustApp {
 
     fn paint_title_bar(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::top("titlebar")
-            .exact_height(51.0)
+            .exact_height(48.0)
             .frame(
                 Frame::new()
-                    .fill(TITLE_BG)
-                    .inner_margin(Margin::symmetric(12, 0)),
+                    .fill(CANVAS)
+                    .inner_margin(Margin::symmetric(14, 0)),
             )
             .show(ctx, |ui| {
                 let panel_rect = ui.max_rect();
@@ -846,34 +552,36 @@ impl RadRustApp {
                     ctx.send_viewport_cmd(ViewportCommand::StartDrag);
                 }
                 ui.horizontal_centered(|ui| {
-                    ui.add_space(49.0);
-                    let (logo_rect, _) = ui.allocate_exact_size(Vec2::splat(35.0), Sense::hover());
-                    paint_brand_logo(ui.painter(), logo_rect.shrink(1.0));
-                    ui.add_space(5.0);
-                    ui.label(label_bold("RADRUST", 23.0, CYAN));
-                    ui.label(label_bold(" VPN", 23.0, Color32::from_rgb(139, 117, 168)));
+                    ui.add_space(36.0);
+                    let (logo_rect, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
+                    paint_brand_logo(ui.painter(), logo_rect);
+                    ui.add_space(6.0);
+                    ui.label(label_semi("RADRUST", 19.0, TEXT_PRIMARY));
+                    ui.label(label_regular("VPN", 18.0, TEXT_MUTED));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let (rect_close, resp_close) =
-                            ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
-                        let close_hover = resp_close.hovered();
-                        if close_hover {
-                            ui.painter()
-                                .rect_filled(rect_close, CornerRadius::same(7), DANGER_BG);
+                            ui.allocate_exact_size(Vec2::splat(32.0), Sense::click());
+                        if resp_close.hovered() {
+                            ui.painter().rect_filled(
+                                rect_close,
+                                CornerRadius::same(RADIUS_SMALL),
+                                DANGER_TINT,
+                            );
                         }
                         let c = rect_close.center();
-                        let col = if close_hover {
-                            Color32::WHITE
+                        let col = if resp_close.hovered() {
+                            DANGER
                         } else {
-                            TEXT_SOFT
+                            TEXT_SECONDARY
                         };
-                        let s = 5.5;
+                        let s = 4.8;
                         ui.painter().line_segment(
                             [c + Vec2::new(-s, -s), c + Vec2::new(s, s)],
-                            Stroke::new(1.7_f32, col),
+                            Stroke::new(1.5_f32, col),
                         );
                         ui.painter().line_segment(
                             [c + Vec2::new(s, -s), c + Vec2::new(-s, s)],
-                            Stroke::new(1.7_f32, col),
+                            Stroke::new(1.5_f32, col),
                         );
                         if resp_close
                             .on_hover_cursor(CursorIcon::PointingHand)
@@ -881,19 +589,24 @@ impl RadRustApp {
                         {
                             ctx.send_viewport_cmd(ViewportCommand::Close);
                         }
-                        ui.add_space(1.0);
                         let (rect_min, resp_min) =
-                            ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
-                        let min_hover = resp_min.hovered();
-                        if min_hover {
-                            ui.painter()
-                                .rect_filled(rect_min, CornerRadius::same(7), CARD_HOVER);
+                            ui.allocate_exact_size(Vec2::splat(32.0), Sense::click());
+                        if resp_min.hovered() {
+                            ui.painter().rect_filled(
+                                rect_min,
+                                CornerRadius::same(RADIUS_SMALL),
+                                SURFACE_HOVER,
+                            );
                         }
                         let c = rect_min.center();
-                        let col = if min_hover { Color32::WHITE } else { TEXT_SOFT };
+                        let col = if resp_min.hovered() {
+                            TEXT_PRIMARY
+                        } else {
+                            TEXT_SECONDARY
+                        };
                         ui.painter().line_segment(
-                            [c + Vec2::new(-5.5, 0.0), c + Vec2::new(5.5, 0.0)],
-                            Stroke::new(1.7_f32, col),
+                            [c + Vec2::new(-5.0, 0.0), c + Vec2::new(5.0, 0.0)],
+                            Stroke::new(1.5_f32, col),
                         );
                         if resp_min.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                             ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
@@ -909,18 +622,18 @@ impl RadRustApp {
             visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
             visuals.widgets.inactive.bg_fill = Color32::TRANSPARENT;
             visuals.widgets.inactive.bg_stroke = Stroke::NONE;
-            visuals.widgets.hovered.weak_bg_fill = CARD_HOVER;
-            visuals.widgets.hovered.bg_fill = CARD_HOVER;
+            visuals.widgets.hovered.weak_bg_fill = SURFACE_HOVER;
+            visuals.widgets.hovered.bg_fill = SURFACE_HOVER;
             visuals.widgets.hovered.bg_stroke = Stroke::NONE;
-            visuals.widgets.active.weak_bg_fill = CARD_HOVER;
-            visuals.widgets.active.bg_fill = CARD_HOVER;
+            visuals.widgets.active.weak_bg_fill = SURFACE_HOVER;
+            visuals.widgets.active.bg_fill = SURFACE_HOVER;
             visuals.widgets.active.bg_stroke = Stroke::NONE;
-            visuals.widgets.open.weak_bg_fill = CARD_HOVER;
-            visuals.widgets.open.bg_fill = CARD_HOVER;
+            visuals.widgets.open.weak_bg_fill = SURFACE_HOVER;
+            visuals.widgets.open.bg_fill = SURFACE_HOVER;
             visuals.widgets.open.bg_stroke = Stroke::NONE;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(2.0, 2.0);
-                ui.menu_button(label_regular("Система", 14.0, MENU_TEXT), |ui| {
+                ui.menu_button(label_regular("Система", 14.0, TEXT_SECONDARY), |ui| {
                     ui.set_min_width(190.0);
                     if ui.button("Настройки…").clicked() {
                         self.open_settings();
@@ -939,7 +652,7 @@ impl RadRustApp {
                     .any(|s| s.state == "connected");
                 let has_rooms = !self.model.store.networks.is_empty();
                 let use_tun = self.use_tun();
-                ui.menu_button(label_regular("Сеть", 14.0, MENU_TEXT), |ui| {
+                ui.menu_button(label_regular("Сеть", 14.0, TEXT_SECONDARY), |ui| {
                     ui.set_min_width(230.0);
                     if ui.button("Добавить сеть…").clicked() {
                         self.open_add();
@@ -975,7 +688,7 @@ impl RadRustApp {
                         ui.close_menu();
                     }
                 });
-                ui.menu_button(label_regular("Справка", 14.0, MENU_TEXT), |ui| {
+                ui.menu_button(label_regular("Справка", 14.0, TEXT_SECONDARY), |ui| {
                     ui.set_min_width(170.0);
                     if ui.button("О программе").clicked() {
                         self.modal = Modal::About;
@@ -992,7 +705,7 @@ impl RadRustApp {
         let total = self.model.store.networks.len();
         let state = self.aggregate_state().to_string();
         let alias = self.model.store.display_name.clone();
-        let ip_line = if connected_count > 0 {
+        let activity = if connected_count > 0 {
             format!("Активно {connected_count} из {total} комнат")
         } else if active_count > 0 {
             if state == "error" {
@@ -1005,16 +718,16 @@ impl RadRustApp {
         } else {
             "Виртуальный IP не назначен".to_string()
         };
-        let (status, pill_color) = self.status_info();
+        let (status, status_color) = self.status_info();
         Frame::new()
-            .fill(CARD)
-            .corner_radius(12)
-            .inner_margin(Margin::symmetric(14, 13))
+            .fill(SURFACE)
+            .corner_radius(RADIUS_MEDIUM)
+            .inner_margin(Margin::symmetric(16, 12))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     let (power_rect, power_resp) =
-                        ui.allocate_exact_size(Vec2::splat(88.0), Sense::click());
+                        ui.allocate_exact_size(Vec2::splat(56.0), Sense::click());
                     paint_power_button(ui.painter(), power_rect, &state, power_resp.hovered());
                     let power_resp = power_resp.on_hover_cursor(CursorIcon::PointingHand);
                     if power_resp.clicked() {
@@ -1043,28 +756,22 @@ impl RadRustApp {
                     } else {
                         power_resp.on_hover_text("Добавить первую сеть")
                     };
-                    ui.add_space(11.0);
+                    ui.add_space(14.0);
                     ui.vertical(|ui| {
-                        ui.add_space(5.0);
-                        ui.label(label_bold(alias, 23.0, CYAN));
-                        ui.add_space(1.0);
-                        if ip_line.chars().count() > 24 {
-                            ui.label(label_semi(ip_line, 16.0, TEXT));
-                        } else {
-                            ui.label(label_bold(ip_line, 18.0, TEXT));
-                        }
-                        ui.add_space(7.0);
-                        Frame::new()
-                            .fill(pill_color)
-                            .corner_radius(8)
-                            .inner_margin(Margin::symmetric(12, 4))
-                            .show(ui, |ui| {
-                                ui.label(label_bold(
-                                    status,
-                                    14.0,
-                                    Color32::from_rgb(250, 248, 255),
-                                ));
-                            });
+                        ui.spacing_mut().item_spacing.y = 3.0;
+                        ui.label(label_semi(alias, 20.0, TEXT_PRIMARY));
+                        ui.label(label_regular(activity, 12.0, TEXT_SECONDARY));
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            let (dot, _) = ui.allocate_exact_size(Vec2::splat(7.0), Sense::hover());
+                            ui.painter().circle_filled(dot.center(), 3.0, status_color);
+                            let label_color = if state == "connected" {
+                                TEXT_PRIMARY
+                            } else {
+                                TEXT_SECONDARY
+                            };
+                            ui.label(label_regular(status, 11.5, label_color));
+                        });
                     });
                 });
             });
@@ -1073,28 +780,20 @@ impl RadRustApp {
     fn rooms_ui(&mut self, ui: &mut Ui) {
         if let Some(error) = self.model.last_error.clone() {
             Frame::new()
-                .fill(DANGER_BG)
-                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(159, 54, 82)))
-                .corner_radius(10)
-                .inner_margin(Margin::symmetric(12, 9))
+                .fill(SURFACE_RAISED)
+                .corner_radius(RADIUS_MEDIUM)
+                .inner_margin(Margin::symmetric(14, 10))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
-                        ui.label(label_bold("!", 15.0, DANGER));
-                        ui.add(
-                            egui::Label::new(label_regular(
-                                error,
-                                12.5,
-                                Color32::from_rgb(255, 190, 204),
-                            ))
-                            .wrap(),
-                        );
+                        ui.label(label_semi("!", 13.0, DANGER));
+                        ui.add(egui::Label::new(label_regular(error, 12.0, TEXT_SECONDARY)).wrap());
                     });
                 });
             ui.add_space(4.0);
         }
         let can_tun = self.model.can_wintun;
-        let bottom_space = if can_tun { 120.0 } else { 166.0 };
+        let bottom_space = if can_tun { 112.0 } else { 150.0 };
         let scroll_height = (ui.available_height() - bottom_space).max(120.0);
         let ordered: Vec<SavedNetwork> = self
             .room_order
@@ -1124,12 +823,12 @@ impl RadRustApp {
                 ui.add_space(1.0);
                 ui.horizontal(|ui| {
                     ui.add_space(2.0);
-                    ui.label(label_semi("МОИ КОМНАТЫ", 11.0, MUTED));
+                    ui.label(label_semi("МОИ КОМНАТЫ", 11.0, TEXT_MUTED));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(label_regular(
                             format!("{} подкл. из {}", self.connected_count(), ordered.len()),
                             11.0,
-                            FAINT,
+                            TEXT_MUTED,
                         ));
                     });
                 });
@@ -1183,7 +882,7 @@ impl RadRustApp {
                             }
                         }
                     }
-                    ui.add_space(7.0);
+                    ui.add_space(8.0);
                 }
                 ui.add_space(1.0);
             });
@@ -1196,12 +895,12 @@ impl RadRustApp {
         if painted_button(
             ui,
             width,
-            46.0,
-            "+  Добавить сеть",
-            Color32::from_rgb(145, 70, 255),
-            TEAL_HI,
+            40.0,
+            "+ Добавить сеть",
+            ACCENT,
+            ACCENT_HOVER,
             Color32::WHITE,
-            semibold_font(15.0),
+            semibold_font(13.5),
             None,
             true,
         )
@@ -1215,8 +914,11 @@ impl RadRustApp {
             ui.horizontal(|ui| {
                 ui.add_space(2.0);
                 let (dot, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
-                ui.painter()
-                    .circle_filled(dot.center(), 3.0, if enabled { GREEN } else { FAINT });
+                ui.painter().circle_filled(
+                    dot.center(),
+                    3.0,
+                    if enabled { SUCCESS } else { TEXT_MUTED },
+                );
                 let text = if enabled {
                     "Wintun включён: адаптер получит первая подключённая комната"
                 } else {
@@ -1225,52 +927,50 @@ impl RadRustApp {
                 ui.label(label_regular(
                     text,
                     11.5,
-                    if enabled {
-                        Color32::from_rgb(103, 226, 179)
-                    } else {
-                        MUTED
-                    },
+                    if enabled { TEXT_SECONDARY } else { TEXT_MUTED },
                 ));
             });
         } else {
-            Frame::new().fill(AMBER_BG).stroke(Stroke::new(1.0_f32, Color32::from_rgb(124, 92, 42))).corner_radius(9).inner_margin(Margin::symmetric(11, 8)).show(ui, |ui| {
+            Frame::new().fill(SURFACE_RAISED).corner_radius(RADIUS_MEDIUM).inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let text = if !self.model.elevated {
                     "Запущено без прав администратора: доступны участники без IP-трафика. Для полноценного VPN перезапустите EXE от имени администратора."
                 } else {
                     "wintun.dll не найден рядом с EXE: доступны участники без IP-трафика."
                 };
-                ui.add(egui::Label::new(label_regular(text, 11.5, Color32::from_rgb(255, 220, 168))).wrap());
+                ui.horizontal(|ui| {
+                    ui.label(label_semi("!", 13.0, WARNING));
+                    ui.add(egui::Label::new(label_regular(text, 11.5, TEXT_SECONDARY)).wrap());
+                });
             });
         }
     }
 
     fn welcome_empty(&mut self, ui: &mut Ui) {
-        ui.add_space(16.0);
+        ui.add_space(20.0);
         ui.vertical_centered(|ui| {
-            let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(82.0), Sense::hover());
+            let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(64.0), Sense::hover());
             let painter = ui.painter();
-            painter.circle_filled(icon_rect.center(), 40.0, Color32::from_rgb(33, 24, 54));
-            painter.circle_stroke(icon_rect.center(), 40.0, Stroke::new(1.0_f32, Color32::from_rgb(100, 76, 150)));
+            painter.circle_filled(icon_rect.center(), 30.0, SURFACE_RAISED);
             let c = icon_rect.center();
-            let nodes = [c + Vec2::new(-15.0, 2.0), c + Vec2::new(11.0, -12.0), c + Vec2::new(10.0, 14.0)];
-            let line = Stroke::new(1.8_f32, Color32::from_rgb(169, 112, 255));
+            let nodes = [c + Vec2::new(-11.0, 2.0), c + Vec2::new(9.0, -9.0), c + Vec2::new(8.0, 10.0)];
+            let line = Stroke::new(1.5_f32, TEXT_MUTED);
             painter.line_segment([nodes[0], nodes[1]], line);
             painter.line_segment([nodes[0], nodes[2]], line);
             painter.line_segment([nodes[1], nodes[2]], line);
-            for (i, node) in nodes.iter().enumerate() {
-                painter.circle_filled(*node, if i == 0 { 6.0 } else { 5.0 }, if i == 0 { CYAN } else { Color32::from_rgb(190, 150, 255) });
+            for node in &nodes {
+                painter.circle_filled(*node, 3.5, TEXT_SECONDARY);
             }
             ui.add_space(12.0);
-            ui.label(label_semi("Добавьте сеть-комнату", 20.0, TEXT));
+            ui.label(label_semi("Добавьте сеть-комнату", 17.0, TEXT_PRIMARY));
             ui.add_space(6.0);
             ui.add(egui::Label::new(label_regular(
                 "Комнату создаёт администратор на VPS или другом компьютере с помощью CLI-сервера radrust-hub. Он сообщает вам IP или домен — введите его здесь. Один адрес — одна комната; комнат может быть сколько угодно.",
-                12.5,
-                MUTED,
+                12.0,
+                TEXT_SECONDARY,
             )).wrap());
-            ui.add_space(13.0);
-            ui.label(label_regular("Одна комната — друзья  ·  другая — работа  ·  подключайтесь к одной или ко всем сразу", 10.5, MUTED));
+            ui.add_space(10.0);
+            ui.label(label_regular("Одна комната — друзья, другая — работа. Подключайтесь к одной или ко всем сразу.", 11.0, TEXT_MUTED));
         });
     }
 
@@ -1299,7 +999,6 @@ impl RadRustApp {
             .as_ref()
             .map(|s| s.state.as_str())
             .unwrap_or("offline");
-        let active = snapshot.is_some();
         let expanded = self.expanded_rooms.contains(&network.id);
         let online_people = snapshot
             .as_ref()
@@ -1311,29 +1010,25 @@ impl RadRustApp {
                     "в сети · {online_people} {word}",
                     word = peers_word(online_people)
                 ),
-                GREEN,
+                SUCCESS,
             ),
-            "starting" | "connecting" => ("подключение…".to_string(), AMBER),
-            "reconnecting" => ("переподключение…".to_string(), AMBER),
+            "starting" | "connecting" => ("подключение…".to_string(), WARNING),
+            "reconnecting" => ("переподключение…".to_string(), WARNING),
             "error" => ("ошибка подключения".to_string(), DANGER),
-            _ => ("не подключена".to_string(), FAINT),
+            _ => ("не подключена".to_string(), TEXT_MUTED),
         };
         let mut action: Option<RoomAction> = None;
         Frame::new()
-            .fill(if active { Color32::from_rgb(29, 24, 43) } else { CARD })
-            .stroke(Stroke::new(
-                1.0_f32,
-                if active { Color32::from_rgb(100, 74, 150) } else { Color32::from_rgb(52, 46, 68) },
-            ))
-            .corner_radius(12)
+            .fill(SURFACE)
+            .corner_radius(RADIUS_MEDIUM)
             .inner_margin(Margin::same(0))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 0.0;
                 Frame::new()
                     .inner_margin(Margin {
-                        left: 11,
-                        right: 11,
+                        left: 12,
+                        right: 12,
                         top: ROOM_HEADER_PAD_Y as i8,
                         bottom: ROOM_HEADER_PAD_Y as i8,
                     })
@@ -1356,21 +1051,20 @@ impl RadRustApp {
                         |ui| {
                             ui.spacing_mut().item_spacing.x = 5.0;
                             let (chev_rect, _) = ui.allocate_exact_size(Vec2::splat(25.0), Sense::hover());
-                            Self::paint_room_chevron(ui, chev_rect, expanded, if expanded { CYAN_HI } else { MUTED });
+                            Self::paint_room_chevron(ui, chev_rect, expanded, if expanded { TEXT_SECONDARY } else { TEXT_MUTED });
                             ui.add_space(1.0);
                             let (avatar_rect, _) = ui.allocate_exact_size(Vec2::splat(ROOM_AVATAR_D), Sense::hover());
-                            let avatar = avatar_color(&network.address, network.name.len());
-                            ui.painter().circle_filled(avatar_rect.center(), ROOM_AVATAR_D * 0.5, avatar);
+                            ui.painter().circle_filled(avatar_rect.center(), ROOM_AVATAR_D * 0.5, AVATAR_BG);
                             ui.painter().text(
                                 avatar_rect.center(),
                                 Align2::CENTER_CENTER,
                                 initial_letters(&network.name),
                                 semibold_font(11.5),
-                                Color32::WHITE,
+                                TEXT_SECONDARY,
                             );
                             ui.add_space(1.0);
                             let text_w = ui.available_width().max(120.0);
-                            let name_font = semibold_font(14.5);
+                            let name_font = semibold_font(14.0);
                             let address_font = FontId::monospace(10.5);
                             let status_font = FontId::proportional(10.5);
                             let (name_h, address_h, status_h) = ui.fonts(|fonts| {
@@ -1392,14 +1086,14 @@ impl RadRustApp {
                                 |ui| {
                                     ui.spacing_mut().item_spacing.y = 1.0;
                                     ui.set_max_width(text_w);
-                                    ui.add(egui::Label::new(label_semi(network.name.clone(), 14.5, TEXT)).truncate())
+                                    ui.add(egui::Label::new(label_semi(network.name.clone(), 14.0, TEXT_PRIMARY)).truncate())
                                         .on_hover_text(&network.name);
                                     ui.add(
                                         egui::Label::new(
                                             RichText::new(network.address.clone())
                                                 .monospace()
                                                 .size(10.5)
-                                                .color(Color32::from_rgb(174, 158, 204)),
+                                                .color(TEXT_MUTED),
                                         )
                                         .truncate(),
                                     )
@@ -1411,7 +1105,7 @@ impl RadRustApp {
                                         ui.label(label_regular(
                                             status_text.clone(),
                                             10.5,
-                                            if active { Color32::from_rgb(0, 226, 160) } else { MUTED },
+                                            if state == "connected" { TEXT_SECONDARY } else { status_color },
                                         ));
                                     });
                                 },
@@ -1427,18 +1121,18 @@ impl RadRustApp {
                                 visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
                                 visuals.widgets.inactive.bg_fill = Color32::TRANSPARENT;
                                 visuals.widgets.inactive.bg_stroke = Stroke::NONE;
-                                visuals.widgets.hovered.weak_bg_fill = CARD_HOVER;
-                                visuals.widgets.hovered.bg_fill = CARD_HOVER;
+                                visuals.widgets.hovered.weak_bg_fill = SURFACE_HOVER;
+                                visuals.widgets.hovered.bg_fill = SURFACE_HOVER;
                                 visuals.widgets.hovered.bg_stroke = Stroke::NONE;
-                                visuals.widgets.active.weak_bg_fill = CARD_HOVER;
-                                visuals.widgets.active.bg_fill = CARD_HOVER;
+                                visuals.widgets.active.weak_bg_fill = SURFACE_HOVER;
+                                visuals.widgets.active.bg_fill = SURFACE_HOVER;
                                 visuals.widgets.active.bg_stroke = Stroke::NONE;
-                                visuals.widgets.open.weak_bg_fill = CARD_HOVER;
-                                visuals.widgets.open.bg_fill = CARD_HOVER;
+                                visuals.widgets.open.weak_bg_fill = SURFACE_HOVER;
+                                visuals.widgets.open.bg_fill = SURFACE_HOVER;
                                 visuals.widgets.open.bg_stroke = Stroke::NONE;
                                 egui::menu::menu_custom_button(
                                     ui,
-                                    egui::Button::new(label_semi("•••", 15.0, MUTED))
+                                    egui::Button::new(label_semi("•••", 15.0, TEXT_MUTED))
                                         .frame(false)
                                         .min_size(Vec2::new(28.0, 29.0)),
                                     |ui| {
@@ -1480,11 +1174,11 @@ impl RadRustApp {
                                 74.0,
                                 29.0,
                                 toggle_label,
-                                if active { Color32::from_rgb(53, 27, 39) } else { TEAL_DARK },
-                                if active { Color32::from_rgb(87, 37, 56) } else { TEAL_HI },
-                                if active { Color32::from_rgb(255, 188, 203) } else { Color32::WHITE },
+                                SURFACE_RAISED,
+                                SURFACE_HOVER,
+                                if state == "error" { DANGER } else { TEXT_SECONDARY },
                                 semibold_font(11.5),
-                                if active { Some(Stroke::new(1.0_f32, Color32::from_rgb(139, 58, 85))) } else { None },
+                                None,
                                 true,
                             )
                             .clicked()
@@ -1513,7 +1207,7 @@ impl RadRustApp {
                 if expanded {
                     let sep_width = ui.available_width();
                     let (sep_rect, _) = ui.allocate_exact_size(Vec2::new(sep_width, 1.0), Sense::hover());
-                    ui.painter().rect_filled(sep_rect, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(180, 140, 255, 28));
+                    ui.painter().rect_filled(sep_rect, CornerRadius::ZERO, HAIRLINE);
                     let body = Frame::new()
                         .inner_margin(Margin {
                             left: PEER_LIST_INSET_LEFT as i8,
@@ -1526,17 +1220,7 @@ impl RadRustApp {
                             ui.spacing_mut().item_spacing.y = 0.0;
                             self.expanded_room_body(ui, network, snapshot.as_ref());
                         });
-                    // A quiet guide sits in the gap between the room edge and
-                    // the inset rows; it never crosses content or hit areas.
-                    let guide_x = ui.max_rect().left() + PEER_RAIL_X;
-                    let guide_top = body.response.rect.top() + 2.0;
-                    let guide_bottom = body.response.rect.bottom() - 2.0;
-                    if guide_bottom > guide_top {
-                        ui.painter().line_segment(
-                            [Pos2::new(guide_x, guide_top), Pos2::new(guide_x, guide_bottom)],
-                            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(180, 140, 255, 40)),
-                        );
-                    }
+                    let _ = body;
                 }
             });
         action
@@ -1577,11 +1261,8 @@ impl RadRustApp {
                     Pos2::new(sep_left, sep_rect.top()),
                     Pos2::new(sep_right, sep_rect.bottom()),
                 );
-                ui.painter().rect_filled(
-                    sep_line,
-                    CornerRadius::ZERO,
-                    Color32::from_rgba_unmultiplied(180, 140, 255, 16),
-                );
+                ui.painter()
+                    .rect_filled(sep_line, CornerRadius::ZERO, HAIRLINE);
                 self.peer_row(
                     ui,
                     PeerRow {
@@ -1621,8 +1302,8 @@ impl RadRustApp {
                         ui.add(
                             egui::Label::new(label_regular(
                                 "Пока только вы. Сообщите участникам адрес комнаты.",
-                                11.0,
-                                MUTED,
+                                11.5,
+                                TEXT_MUTED,
                             ))
                             .truncate(),
                         );
@@ -1643,9 +1324,9 @@ impl RadRustApp {
                     .layout(Layout::left_to_right(Align::Center)),
                 |ui| {
                     ui.add_space(7.0);
-                    ui.add(egui::Spinner::new().size(16.0).color(AMBER));
+                    ui.add(egui::Spinner::new().size(14.0).color(WARNING));
                     ui.add_space(5.0);
-                    ui.add(egui::Label::new(label_regular(text, 11.5, TEXT_SOFT)).wrap());
+                    ui.add(egui::Label::new(label_regular(text, 12.0, TEXT_SECONDARY)).wrap());
                 },
             );
         } else if state == "error" {
@@ -1665,28 +1346,17 @@ impl RadRustApp {
                     .max_rect(title_rect)
                     .layout(Layout::left_to_right(Align::Center)),
                 |ui| {
-                    ui.label(label_semi(
-                        "Не удалось подключиться",
-                        12.0,
-                        Color32::from_rgb(255, 190, 204),
-                    ));
+                    ui.label(label_semi("Не удалось подключиться", 12.0, TEXT_PRIMARY));
                 },
             );
             ui.add_space(1.0);
-            ui.add(egui::Label::new(label_regular(detail, 11.0, MUTED)).wrap());
+            ui.add(egui::Label::new(label_regular(detail, 11.5, TEXT_SECONDARY)).wrap());
             ui.add_space(2.0);
         } else {
             let (row_rect, _) =
                 ui.allocate_exact_size(Vec2::new(ui.available_width(), PEER_ROW_H), Sense::hover());
             let icon_center = Pos2::new(row_rect.left() + 14.0, row_rect.center().y);
-            ui.painter()
-                .circle_filled(icon_center, 14.0, Color32::from_rgb(37, 26, 61));
-            ui.painter().circle_stroke(
-                icon_center,
-                14.0,
-                Stroke::new(1.0_f32, Color32::from_rgb(104, 77, 153)),
-            );
-            ui.painter().circle_filled(icon_center, 3.2, MUTED);
+            ui.painter().circle_filled(icon_center, 3.0, TEXT_MUTED);
             let text_left = row_rect.left() + 38.0;
             let text_w = (row_rect.right() - text_left).max(120.0);
             let title_font = semibold_font(12.5);
@@ -1702,7 +1372,7 @@ impl RadRustApp {
                     ))
                     .layout(Layout::left_to_right(Align::Center)),
                 |ui| {
-                    ui.label(label_semi("Комната не подключена", 12.5, TEXT_SOFT));
+                    ui.label(label_semi("Комната не подключена", 12.5, TEXT_SECONDARY));
                 },
             );
             ui.scope_builder(
@@ -1716,8 +1386,8 @@ impl RadRustApp {
                     ui.add(
                         egui::Label::new(label_regular(
                             "Нажмите «Войти» в шапке, чтобы увидеть участников.",
-                            10.8,
-                            MUTED,
+                            11.5,
+                            TEXT_MUTED,
                         ))
                         .truncate(),
                     );
@@ -1744,45 +1414,32 @@ impl RadRustApp {
         let response = ui.interact(row_rect, Id::new(("peer_row", room_id, ip)), Sense::click());
         let hovered = response.hovered();
         let clicked = response.clicked();
-        let copy_age = self
+        let copy_strength = self
             .copy_feedback
             .as_ref()
             .filter(|feedback| feedback.room_id == room_id && feedback.peer_ip == ip)
-            .map(|feedback| feedback.started.elapsed())
-            .filter(|elapsed| *elapsed < COPY_FX_DURATION);
-        let copy_t = copy_age.map(|elapsed| elapsed.as_secs_f32() / COPY_FX_DURATION.as_secs_f32());
-
-        // Borderless low-contrast rows read as list items inside the room.
-        let (row_fill, hover_fill) = if is_self {
-            (Color32::from_rgb(37, 29, 57), Color32::from_rgb(47, 37, 72))
-        } else {
-            (Color32::from_rgb(34, 30, 50), Color32::from_rgb(44, 38, 65))
-        };
+            .map(|feedback| {
+                let elapsed = feedback.started.elapsed();
+                if elapsed <= COPY_FEEDBACK_HOLD {
+                    1.0
+                } else {
+                    1.0 - ((elapsed - COPY_FEEDBACK_HOLD).as_secs_f32()
+                        / COPY_FEEDBACK_FADE.as_secs_f32())
+                    .clamp(0.0, 1.0)
+                }
+            })
+            .filter(|strength| *strength > 0.0);
         let painter = ui.painter().clone();
-        painter.rect_filled(
-            row_rect,
-            CornerRadius::same(7),
-            if hovered { hover_fill } else { row_fill },
-        );
+        // Flat list rows: only a quiet neutral hover tint. No own-row fill, no outline.
         if hovered {
-            painter.rect_stroke(
-                row_rect,
-                CornerRadius::same(7),
-                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(169, 112, 255, 56)),
-                StrokeKind::Inside,
-            );
+            painter.rect_filled(row_rect, CornerRadius::same(RADIUS_SMALL), SURFACE_HOVER);
         }
-        if let Some(t) = copy_t {
-            let flash = (1.0 - t).powi(2) * smoothstep(0.0, 0.10, t);
-            painter.rect_filled(
-                row_rect,
-                CornerRadius::same(7),
-                with_alpha(Color32::from_rgb(0, 245, 157), 0.10 * flash),
-            );
+        // Visible keyboard focus only while navigating with Tab; pointer clicks never leave a ring behind.
+        if response.has_focus() && ui.input(|input| input.key_down(egui::Key::Tab)) {
             painter.rect_stroke(
                 row_rect,
-                CornerRadius::same(7),
-                Stroke::new(1.0_f32, with_alpha(GREEN, 0.62 * flash)),
+                CornerRadius::same(RADIUS_SMALL),
+                Stroke::new(1.0_f32, ACCENT_TEXT),
                 StrokeKind::Inside,
             );
         }
@@ -1790,42 +1447,20 @@ impl RadRustApp {
         let center_y = row_rect.center().y;
         let avatar_center = Pos2::new(row_rect.left() + PEER_AVATAR_D * 0.5, center_y);
         let avatar_radius = PEER_AVATAR_D * 0.5;
-        let color = if is_self { TEAL } else { avatar_color(ip, 0) };
-        painter.circle_filled(avatar_center, avatar_radius, color);
+        // Copy feedback deliberately never touches avatar, row background or geometry.
+        let avatar_fill = if is_self { ACCENT } else { avatar_color(ip, 0) };
+        painter.circle_filled(avatar_center, avatar_radius, avatar_fill);
         painter.text(
             avatar_center,
             Align2::CENTER_CENTER,
             initial_letters(name),
-            semibold_font(10.8),
-            Color32::WHITE,
+            semibold_font(10.5),
+            if is_self {
+                Color32::WHITE
+            } else {
+                TEXT_SECONDARY
+            },
         );
-        if let Some(t) = copy_t {
-            // The avatar briefly blooms into a neon-mint confirmation with a
-            // drawn check, then dissolves back to the participant's colour.
-            let envelope = smoothstep(0.0, 0.16, t) * (1.0 - smoothstep(0.68, 0.95, t));
-            if envelope > 0.0 {
-                painter.circle_filled(
-                    avatar_center,
-                    avatar_radius,
-                    lerp_color(color, GREEN, envelope),
-                );
-                let progress = ((t - 0.08) / 0.40).clamp(0.0, 1.0);
-                let check_alpha = 1.0 - smoothstep(0.74, 0.95, t);
-                paint_check_mark(
-                    &painter,
-                    avatar_center,
-                    avatar_radius * 1.28,
-                    progress,
-                    with_alpha(Color32::WHITE, check_alpha),
-                );
-            }
-            let ring_t = ease_out_cubic(t);
-            painter.circle_stroke(
-                avatar_center,
-                avatar_radius + 2.0 + 13.0 * ring_t,
-                Stroke::new(1.7_f32, with_alpha(GREEN, (1.0 - t).powi(2) * 0.72)),
-            );
-        }
 
         let text_left = row_rect.left() + PEER_AVATAR_D + PEER_AVATAR_GAP;
         let right_rect = Rect::from_min_max(
@@ -1838,7 +1473,6 @@ impl RadRustApp {
         let text_w = (right_rect.left() - 8.0 - text_left).max(90.0);
         let block_h = PEER_LINE_H * 2.0;
         let block_top = center_y - block_h * 0.5;
-
         let name_rect = Rect::from_min_size(
             Pos2::new(text_left, block_top),
             Vec2::new(text_w, PEER_LINE_H),
@@ -1848,55 +1482,17 @@ impl RadRustApp {
                 .max_rect(name_rect)
                 .layout(Layout::left_to_right(Align::Center)),
             |ui| {
-                ui.spacing_mut().item_spacing.x = 5.0;
-                ui.add(egui::Label::new(label_semi(name, 12.5, TEXT)).truncate())
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.add(egui::Label::new(label_semi(name, 13.0, TEXT_PRIMARY)).truncate())
                     .on_hover_text(name);
                 if is_self {
-                    Frame::new()
-                        .fill(Color32::from_rgb(68, 40, 112))
-                        .corner_radius(6)
-                        .inner_margin(Margin::symmetric(7, 1))
-                        .show(ui, |ui| {
-                            ui.label(label_semi("это вы", 9.8, CYAN_HI));
-                        });
+                    ui.label(label_regular("это вы", 10.5, TEXT_MUTED));
                 }
             },
         );
 
-        let ip_font = FontId::monospace(10.8);
-        let base_ip_color = Color32::from_rgb(189, 169, 218);
-        let ip_width = painter
-            .layout_no_wrap(ip.to_string(), ip_font.clone(), base_ip_color)
-            .size()
-            .x;
-        let copy_glow = copy_t
-            .map(|t| smoothstep(0.0, 0.16, t) * (1.0 - smoothstep(0.56, 0.90, t)))
-            .unwrap_or(0.0);
-        let ip_color = lerp_color(base_ip_color, Color32::from_rgb(224, 255, 239), copy_glow);
-        if let Some(t) = copy_t {
-            let pill = Rect::from_min_size(
-                Pos2::new(text_left - 4.0, center_y - 10.0),
-                Vec2::new(ip_width + 8.0, 20.0),
-            );
-            painter.rect_filled(
-                pill,
-                CornerRadius::same(6),
-                with_alpha(GREEN, 0.06 + 0.11 * copy_glow),
-            );
-            painter.rect_stroke(
-                pill,
-                CornerRadius::same(6),
-                Stroke::new(1.0_f32, with_alpha(GREEN, 0.16 + 0.64 * copy_glow)),
-                StrokeKind::Inside,
-            );
-            let ripple = pill.expand(1.5 + 4.5 * ease_out_cubic(t));
-            painter.rect_stroke(
-                ripple,
-                CornerRadius::same(9),
-                Stroke::new(1.0_f32, with_alpha(GREEN, (1.0 - t).powi(2) * 0.38)),
-                StrokeKind::Inside,
-            );
-        }
+        let base_ip_color = TEXT_MUTED;
+        let ip_color = lerp_color(base_ip_color, SUCCESS, copy_strength.unwrap_or(0.0));
         let second_rect = Rect::from_min_size(
             Pos2::new(text_left, block_top + PEER_LINE_H),
             Vec2::new(text_w, PEER_LINE_H),
@@ -1907,11 +1503,23 @@ impl RadRustApp {
                 .layout(Layout::left_to_right(Align::Center)),
             |ui| {
                 ui.spacing_mut().item_spacing.x = 5.0;
-                ui.add(
+                let ip_response = ui.add(
                     egui::Label::new(RichText::new(ip).monospace().size(10.8).color(ip_color))
                         .truncate(),
                 );
+                if let Some(strength) = copy_strength {
+                    let (check_rect, _) =
+                        ui.allocate_exact_size(Vec2::new(12.0, 12.0), Sense::hover());
+                    paint_check_mark(
+                        ui.painter(),
+                        check_rect.center(),
+                        12.0,
+                        with_alpha(SUCCESS, strength),
+                    );
+                    ip_response.on_hover_text("IP скопирован в буфер обмена");
+                }
                 if !is_self {
+                    ui.add_space(2.0);
                     paint_route_badge(ui, mode, p2p_attempts, p2p_next_retry_at_ms);
                 }
             },
@@ -1922,14 +1530,9 @@ impl RadRustApp {
                 .layout(Layout::right_to_left(Align::Center)),
             |ui| {
                 if is_self {
-                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
-                    ui.painter().circle_filled(rect.center(), 3.5, GREEN);
-                    ui.add_space(1.0);
-                    ui.label(label_regular(
-                        "в сети",
-                        10.8,
-                        Color32::from_rgb(45, 230, 170),
-                    ));
+                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(7.0), Sense::hover());
+                    ui.painter().circle_filled(rect.center(), 3.0, SUCCESS);
+                    ui.label(label_regular("в сети", 11.0, TEXT_SECONDARY));
                 } else {
                     paint_latency_readout(ui, latency_ms, history);
                 }
@@ -1949,70 +1552,45 @@ impl RadRustApp {
             .on_hover_text("ЛКМ — скопировать IP\nПКМ — действия");
         let mut choice: Option<PeerMenuChoice> = None;
         response.context_menu(|ui| {
-            ui.set_min_width(230.0);
+            ui.set_min_width(220.0);
             ui.spacing_mut().item_spacing.y = 2.0;
-            ui.add(egui::Label::new(label_semi(name, 12.5, TEXT)));
-            ui.add(egui::Label::new(
-                RichText::new(ip)
-                    .monospace()
-                    .size(10.5)
-                    .color(Color32::from_rgb(189, 169, 218)),
-            ));
-            ui.add_space(3.0);
-            ui.separator();
-            if menu_item(ui, "Скопировать IP", MenuIcon::Copy, true, Some("ЛКМ")).clicked()
-            {
+            if menu_item(ui, "Скопировать IP", true, Some("ЛКМ")).clicked() {
                 choice = Some(PeerMenuChoice::CopyIp);
                 ui.close_menu();
             }
             if !is_self {
-                if menu_item(
-                    ui,
-                    "Проверить ping",
-                    MenuIcon::Pulse,
-                    !diagnostic_running,
-                    None,
-                )
-                .on_hover_text("Активная серия RTT-проверок до участника (не ICMP)")
-                .clicked()
+                ui.separator();
+                if menu_item(ui, "Проверить ping", !diagnostic_running, None)
+                    .on_hover_text("Активная серия RTT-проверок до участника (не ICMP)")
+                    .clicked()
                 {
                     choice = Some(PeerMenuChoice::Ping);
                     ui.close_menu();
                 }
-                if menu_item(
-                    ui,
-                    "Проверить пересылку пакетов",
-                    MenuIcon::Packets,
-                    !diagnostic_running,
-                    None,
-                )
-                .on_hover_text("IPv4-эхо через data plane RadRust: P2P или relay; без Wintun/ОС")
-                .clicked()
+                if menu_item(ui, "Проверить пересылку пакетов", !diagnostic_running, None)
+                    .on_hover_text(
+                        "IPv4-эхо через data plane RadRust: P2P или relay; без Wintun/ОС",
+                    )
+                    .clicked()
                 {
                     choice = Some(PeerMenuChoice::Forwarding);
                     ui.close_menu();
                 }
-                if mode == "relay" {
+                if mode == "relay" || has_diagnostic {
                     ui.separator();
-                    if menu_item(ui, "Перепроверить P2P", MenuIcon::Bolt, true, None)
+                }
+                if mode == "relay"
+                    && menu_item(ui, "Перепроверить P2P", true, None)
                         .on_hover_text(
                             "Сбросить паузу и сразу повторить прямое подключение к этому участнику",
                         )
                         .clicked()
-                    {
-                        choice = Some(PeerMenuChoice::RetryP2p);
-                        ui.close_menu();
-                    }
+                {
+                    choice = Some(PeerMenuChoice::RetryP2p);
+                    ui.close_menu();
                 }
                 if has_diagnostic
-                    && menu_item(
-                        ui,
-                        "Скрыть результат проверки",
-                        MenuIcon::EyeOff,
-                        true,
-                        None,
-                    )
-                    .clicked()
+                    && menu_item(ui, "Скрыть результат проверки", true, None).clicked()
                 {
                     choice = Some(PeerMenuChoice::Dismiss);
                     ui.close_menu();
@@ -2071,227 +1649,102 @@ impl RadRustApp {
     ) {
         let running = diagnostic.phase == DiagnosticPhase::Running;
         let tone = match diagnostic.phase {
-            DiagnosticPhase::Running => CYAN_HI,
-            DiagnosticPhase::Passed => GREEN,
-            DiagnosticPhase::Partial => AMBER,
+            DiagnosticPhase::Passed => SUCCESS,
+            DiagnosticPhase::Partial => WARNING,
             DiagnosticPhase::Failed => DANGER,
-            DiagnosticPhase::Cancelled => MUTED,
-        };
-        let fill = match diagnostic.phase {
-            DiagnosticPhase::Running => Color32::from_rgb(29, 25, 48),
-            DiagnosticPhase::Passed => Color32::from_rgb(18, 41, 41),
-            DiagnosticPhase::Partial => Color32::from_rgb(49, 38, 20),
-            DiagnosticPhase::Failed => Color32::from_rgb(48, 26, 38),
-            DiagnosticPhase::Cancelled => Color32::from_rgb(31, 29, 43),
-        };
-        let border = match diagnostic.phase {
-            DiagnosticPhase::Running => Color32::from_rgb(94, 70, 151),
-            DiagnosticPhase::Passed => Color32::from_rgb(24, 122, 96),
-            DiagnosticPhase::Partial => Color32::from_rgb(133, 99, 42),
-            DiagnosticPhase::Failed => Color32::from_rgb(142, 54, 80),
-            DiagnosticPhase::Cancelled => Color32::from_rgb(79, 72, 98),
-        };
-        let title_color = match diagnostic.phase {
-            DiagnosticPhase::Running => CYAN_HI,
-            DiagnosticPhase::Passed => Color32::from_rgb(120, 250, 205),
-            DiagnosticPhase::Partial => AMBER,
-            DiagnosticPhase::Failed => Color32::from_rgb(255, 158, 174),
-            DiagnosticPhase::Cancelled => TEXT_SOFT,
+            _ => TEXT_MUTED,
         };
         let headline = match (diagnostic.kind, diagnostic.phase) {
-            (DiagnosticKind::Ping, DiagnosticPhase::Running) => format!("Ping · {}", peer.name),
-            (DiagnosticKind::Forwarding, DiagnosticPhase::Running) => {
-                format!("Проверка пересылки · {}", peer.name)
-            }
-            (DiagnosticKind::Ping, DiagnosticPhase::Passed) => {
-                format!("Ping — участник отвечает · {}", peer.name)
-            }
-            (DiagnosticKind::Ping, DiagnosticPhase::Partial) => {
-                format!("Ping — часть ответов потеряна · {}", peer.name)
-            }
-            (DiagnosticKind::Ping, DiagnosticPhase::Failed) => {
-                format!("Ping — нет ответа · {}", peer.name)
-            }
-            (DiagnosticKind::Forwarding, DiagnosticPhase::Passed) => {
-                format!("Пересылка пакетов работает · {}", peer.name)
-            }
-            (DiagnosticKind::Forwarding, DiagnosticPhase::Partial) => {
-                format!("Пересылка с потерями · {}", peer.name)
-            }
-            (DiagnosticKind::Forwarding, DiagnosticPhase::Failed) => {
-                format!("Пересылка не подтверждена · {}", peer.name)
-            }
-            (_, DiagnosticPhase::Cancelled) => {
-                format!("Проверка отменена · {}", peer.name)
-            }
+            (DiagnosticKind::Ping, DiagnosticPhase::Running) => "Проверка ping",
+            (DiagnosticKind::Forwarding, DiagnosticPhase::Running) => "Проверка пересылки пакетов",
+            (DiagnosticKind::Ping, DiagnosticPhase::Passed) => "Ping: участник отвечает",
+            (DiagnosticKind::Ping, DiagnosticPhase::Partial) => "Ping: часть ответов потеряна",
+            (DiagnosticKind::Ping, DiagnosticPhase::Failed) => "Ping: нет ответа",
+            (DiagnosticKind::Forwarding, DiagnosticPhase::Passed) => "Пересылка пакетов работает",
+            (DiagnosticKind::Forwarding, DiagnosticPhase::Partial) => "Пересылка с потерями",
+            (DiagnosticKind::Forwarding, DiagnosticPhase::Failed) => "Пересылка не подтверждена",
+            (_, DiagnosticPhase::Cancelled) => "Проверка отменена",
         };
         let mut dismiss = false;
+        // A flat tonal inset, not a coloured alert card. Only the semantic glyph
+        // carries a vivid success colour; failures use a muted coral glyph.
         Frame::new()
-            .fill(fill)
-            .stroke(Stroke::new(1.0_f32, border))
-            .corner_radius(8)
-            .inner_margin(Margin::symmetric(10, 8))
+            .fill(SURFACE_RAISED)
+            .corner_radius(RADIUS_SMALL)
+            .inner_margin(Margin::symmetric(12, 8))
             .show(ui, |ui| {
                 ui.set_width((ui.available_width() - 2.0).max(160.0));
                 ui.spacing_mut().item_spacing.y = 3.0;
                 ui.horizontal(|ui| {
-                    if running {
-                        ui.add(egui::Spinner::new().size(15.0).color(CYAN_HI));
-                    } else {
-                        let (glyph_rect, _) =
-                            ui.allocate_exact_size(Vec2::splat(17.0), Sense::hover());
+                    if !running {
+                        let (glyph_rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
                         paint_completion_glyph(ui.painter(), glyph_rect, diagnostic.phase, tone);
                     }
-                    ui.add_space(1.0);
-                    ui.add(egui::Label::new(label_semi(headline, 11.8, title_color)).truncate());
+                    ui.label(label_semi(headline, 12.0, if running { TEXT_SECONDARY } else { TEXT_PRIMARY }));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let (rect, response) =
-                            ui.allocate_exact_size(Vec2::splat(20.0), Sense::click());
-                        let hovered = response.hovered();
-                        if hovered {
-                            ui.painter().rect_filled(
-                                rect,
-                                CornerRadius::same(5),
-                                Color32::from_rgb(57, 45, 80),
-                            );
+                        let (rect, response) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+                        if response.hovered() {
+                            ui.painter().rect_filled(rect, CornerRadius::same(RADIUS_SMALL), SURFACE_HOVER);
                         }
                         ui.painter().text(
                             rect.center() - Vec2::new(0.0, 1.0),
                             Align2::CENTER_CENTER,
                             "×",
                             regular_font(15.0),
-                            if hovered { TEXT } else { MUTED },
+                            if response.hovered() { TEXT_PRIMARY } else { TEXT_MUTED },
                         );
-                        if response
-                            .on_hover_cursor(CursorIcon::PointingHand)
-                            .on_hover_text("Скрыть результат проверки")
-                            .clicked()
-                        {
+                        if response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Скрыть результат проверки").clicked() {
                             dismiss = true;
                         }
                     });
                 });
 
                 if running {
-                    let detail = match diagnostic.kind {
-                        DiagnosticKind::Ping => format!(
-                            "Отправлено {} из {} · получено ответов: {}",
-                            diagnostic.sent, diagnostic.planned, diagnostic.received
-                        ),
-                        DiagnosticKind::Forwarding => format!(
-                            "Отправлено {} из {} · доставлено: {}",
-                            diagnostic.sent, diagnostic.planned, diagnostic.received
-                        ),
-                    };
-                    ui.label(label_regular(detail, 11.0, TEXT_SOFT));
-                    let width = ui.available_width().max(80.0);
-                    let (bar, _) =
-                        ui.allocate_exact_size(Vec2::new(width, 4.0), Sense::hover());
-                    let painter = ui.painter();
-                    painter.rect_filled(bar, CornerRadius::same(2), Color32::from_rgb(42, 35, 66));
-                    let planned = f32::from(diagnostic.planned.max(1));
-                    let fraction = (f32::from(diagnostic.sent) / planned).clamp(0.08, 1.0);
-                    let filled = Rect::from_min_size(
-                        bar.min,
-                        Vec2::new((bar.width() * fraction).max(4.0), bar.height()),
+                    // Progress is static text driven only by backend state updates.
+                    // No spinner, progress bar, shimmer or continuous repaint.
+                    ui.label(label_regular(format!("Отправлено {} из {}", diagnostic.sent, diagnostic.planned), 11.5, TEXT_SECONDARY));
+                } else if diagnostic.received > 0 {
+                    let count_label = if diagnostic.kind == DiagnosticKind::Ping { "Ответов" } else { "Доставлено" };
+                    let mut summary = format!(
+                        "{count_label} {}/{} · потери {}%",
+                        diagnostic.received,
+                        diagnostic.planned,
+                        diagnostic.loss_percent.unwrap_or(0)
                     );
-                    painter.rect_filled(filled, CornerRadius::same(2), CYAN_HI);
-                    let time = ui.input(|input| input.time) as f32;
-                    let glide = (time * 0.95).fract();
-                    let shimmer = Pos2::new(
-                        filled.left() + filled.width() * glide.clamp(0.08, 0.92),
-                        filled.center().y,
-                    );
-                    painter.circle_filled(
-                        shimmer,
-                        2.3,
-                        with_alpha(GREEN, 0.55 + 0.35 * (time * 6.0).sin().abs()),
-                    );
-                } else {
-                    if diagnostic.received > 0 {
-                        let summary = match diagnostic.kind {
-                            DiagnosticKind::Ping => format!(
-                                "Ответов: {}/{} · потери: {}%",
-                                diagnostic.received,
-                                diagnostic.planned,
-                                diagnostic.loss_percent.unwrap_or(0)
-                            ),
-                            DiagnosticKind::Forwarding => format!(
-                                "Доставлено: {}/{} · потери: {}%",
-                                diagnostic.received,
-                                diagnostic.planned,
-                                diagnostic.loss_percent.unwrap_or(0)
-                            ),
-                        };
-                        ui.horizontal(|ui| {
-                            ui.label(label_semi(summary, 11.3, TEXT_SOFT));
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                paint_diagnostic_route(ui, diagnostic.route);
-                            });
-                        });
-                        if let (Some(min), Some(avg), Some(max)) =
-                            (diagnostic.min_ms, diagnostic.avg_ms, diagnostic.max_ms)
-                        {
-                            ui.add(egui::Label::new(label_regular(
-                                format!(
-                                    "RTT: мин {} · средн {} · макс {} мс",
-                                    rtt_text(min),
-                                    rtt_text(avg),
-                                    rtt_text(max)
-                                ),
-                                10.8,
-                                MUTED,
-                            )).wrap());
-                        }
-                        if diagnostic.phase == DiagnosticPhase::Partial {
-                            ui.add(egui::Label::new(label_regular(
-                                "Часть проверочных пакетов не вернулась за отведённое время.",
-                                10.8,
-                                Color32::from_rgb(255, 220, 168),
-                            )).wrap());
-                        } else if diagnostic.phase == DiagnosticPhase::Cancelled {
-                            ui.add(egui::Label::new(label_regular(
-                                "Проверка прервана до завершения.",
-                                10.8,
-                                MUTED,
-                            )).wrap());
-                        }
-                    } else {
-                        let hint = if diagnostic.phase == DiagnosticPhase::Cancelled {
-                            "Проверка прервана: участник или сессия стали недоступны."
-                        } else {
-                            match diagnostic.kind {
-                                DiagnosticKind::Ping => {
-                                    "Ответа не получено за отведённое время. Возможны потери пакетов или недоступность участника."
-                                }
-                                DiagnosticKind::Forwarding => {
-                                    "Эхо не вернулось. Возможно, у участника старая версия клиента или путь RadRust не пропускает пакеты."
-                                }
-                            }
-                        };
-                        ui.add(egui::Label::new(label_regular(
-                            hint,
-                            11.0,
-                            if diagnostic.phase == DiagnosticPhase::Failed {
-                                Color32::from_rgb(255, 190, 204)
-                            } else {
-                                TEXT_SOFT
-                            },
-                        )).wrap());
+                    if let (Some(min), Some(avg), Some(max)) = (diagnostic.min_ms, diagnostic.avg_ms, diagnostic.max_ms) {
+                        summary.push_str(&format!(" · RTT мин {} / средн {} / макс {} мс", rtt_text(min), rtt_text(avg), rtt_text(max)));
                     }
-                    ui.add_space(1.0);
-                    ui.add(egui::Label::new(label_regular(
+                    if let Some(route) = diagnostic.route {
+                        summary.push_str(match route {
+                            DiagnosticRoute::Direct => " · P2P",
+                            DiagnosticRoute::Relay => " · relay",
+                            DiagnosticRoute::Mixed => " · P2P + relay",
+                        });
+                    }
+                    ui.add(egui::Label::new(label_regular(summary, 11.5, TEXT_SECONDARY)).wrap());
+                    if diagnostic.phase == DiagnosticPhase::Partial {
+                        ui.add(egui::Label::new(label_regular("Часть проверочных пакетов не вернулась за отведённое время.", 11.0, WARNING)).wrap());
+                    } else if diagnostic.phase == DiagnosticPhase::Cancelled {
+                        ui.add(egui::Label::new(label_regular("Проверка прервана до завершения.", 11.0, TEXT_MUTED)).wrap());
+                    }
+                } else {
+                    let hint = if diagnostic.phase == DiagnosticPhase::Cancelled {
+                        "Проверка прервана: участник или сессия стали недоступны."
+                    } else {
                         match diagnostic.kind {
-                            DiagnosticKind::Ping => {
-                                "RTT ответа клиента RadRust по текущему маршруту; это не ICMP и не ping ОС."
-                            }
-                            DiagnosticKind::Forwarding => {
-                                "Проверен data plane RadRust (P2P/relay); Wintun и сетевой стек ОС не тестируются."
-                            }
-                        },
-                        9.8,
-                        FAINT,
-                    )).wrap());
+                            DiagnosticKind::Ping => "Ответа не получено за отведённое время. Возможны потери пакетов или недоступность участника.",
+                            DiagnosticKind::Forwarding => "Эхо не вернулось. Возможно, у участника старая версия клиента или путь RadRust не пропускает пакеты.",
+                        }
+                    };
+                    ui.add(egui::Label::new(label_regular(hint, 11.5, TEXT_SECONDARY)).wrap());
+                }
+                // Honest scope remains visible after every completed check.
+                if !running {
+                    let note = match diagnostic.kind {
+                        DiagnosticKind::Ping => "RTT клиента RadRust по текущему маршруту. Это не ICMP.",
+                        DiagnosticKind::Forwarding => "Проверен путь RadRust (P2P/relay). Wintun и сеть ОС не тестируются.",
+                    };
+                    ui.label(label_regular(note, 10.5, TEXT_MUTED));
                 }
             });
         if dismiss {
@@ -2300,7 +1753,7 @@ impl RadRustApp {
                 peer_ip: peer.ip.clone(),
             });
         }
-        ui.add_space(5.0);
+        ui.add_space(6.0);
     }
 
     fn modal_room_info(&mut self, ui: &mut Ui, id: &str) {
@@ -2318,8 +1771,8 @@ impl RadRustApp {
         self.modal_header(ui, &network.name, &network.address);
         let snap = self.model.snapshots.get(id).cloned();
         Frame::new()
-            .fill(PANEL_DARK)
-            .stroke(Stroke::new(1.0_f32, BORDER))
+            .fill(SURFACE_INPUT)
+            .stroke(Stroke::new(1.0_f32, HAIRLINE))
             .corner_radius(9)
             .inner_margin(Margin::symmetric(12, 9))
             .show(ui, |ui| {
@@ -2329,7 +1782,7 @@ impl RadRustApp {
                         RichText::new(network.address.clone())
                             .monospace()
                             .size(14.0)
-                            .color(CYAN_HI),
+                            .color(ACCENT_TEXT),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if painted_button(
@@ -2337,11 +1790,11 @@ impl RadRustApp {
                             158.0,
                             29.0,
                             "Скопировать адрес",
-                            Color32::from_rgb(63, 38, 105),
-                            Color32::from_rgb(74, 45, 122),
-                            CYAN_HI,
+                            SURFACE_RAISED,
+                            SURFACE_HOVER,
+                            ACCENT_TEXT,
                             semibold_font(11.0),
-                            Some(Stroke::new(1.0_f32, Color32::from_rgb(169, 112, 255))),
+                            None,
                             true,
                         )
                         .clicked()
@@ -2359,7 +1812,7 @@ impl RadRustApp {
             "error" => "Ошибка",
             _ => "Отключено",
         };
-        ui.label(label_semi("СЕТЕВОЕ ПОДКЛЮЧЕНИЕ", 11.0, MUTED));
+        ui.label(label_semi("СЕТЕВОЕ ПОДКЛЮЧЕНИЕ", 11.0, TEXT_MUTED));
         ui.add_space(2.0);
         let ip = snap
             .as_ref()
@@ -2383,9 +1836,9 @@ impl RadRustApp {
             "Состояние",
             state_label,
             if state_label == "Подключено" {
-                GREEN
+                SUCCESS
             } else {
-                AMBER
+                WARNING
             },
         );
         self.detail_row(
@@ -2396,23 +1849,23 @@ impl RadRustApp {
                 self.model.snapshots.len(),
                 self.model.store.networks.len()
             ),
-            TEXT,
+            TEXT_PRIMARY,
         );
-        self.detail_row(ui, "Сервер комнаты", &hub, TEXT);
+        self.detail_row(ui, "Сервер комнаты", &hub, TEXT_PRIMARY);
         self.detail_row(
             ui,
             "Ваш виртуальный IP",
             ip.as_deref().unwrap_or("не назначен"),
-            TEXT,
+            TEXT_PRIMARY,
         );
         self.detail_row(
             ui,
             "Виртуальный адаптер",
             &tun,
             if snap.as_ref().is_some_and(|s| s.tun.ready) {
-                GREEN
+                SUCCESS
             } else {
-                AMBER
+                WARNING
             },
         );
         if let Some(s) = &snap {
@@ -2422,11 +1875,11 @@ impl RadRustApp {
                 ui,
                 "P2P / relay",
                 &format!("{direct} напрямую · {relay} через хаб"),
-                if direct > 0 { GREEN } else { AMBER },
+                if direct > 0 { SUCCESS } else { WARNING },
             );
         }
         ui.add_space(6.0);
-        ui.label(label_semi("ТРАФИК ЭТОЙ КОМНАТЫ", 11.0, MUTED));
+        ui.label(label_semi("ТРАФИК ЭТОЙ КОМНАТЫ", 11.0, TEXT_MUTED));
         ui.add_space(2.0);
         let c = snap
             .as_ref()
@@ -2436,19 +1889,19 @@ impl RadRustApp {
             ui,
             "Получено",
             &format!("{} · {} пакетов", format_bytes(c.rx_bytes), c.rx_packets),
-            TEXT,
+            TEXT_PRIMARY,
         );
         self.detail_row(
             ui,
             "Отправлено",
             &format!("{} · {} пакетов", format_bytes(c.tx_bytes), c.tx_packets),
-            TEXT,
+            TEXT_PRIMARY,
         );
         self.detail_row(
             ui,
             "Отброшено защитой",
             &format!("{} пакетов", c.dropped),
-            if c.dropped > 0 { AMBER } else { TEXT },
+            if c.dropped > 0 { WARNING } else { TEXT_PRIMARY },
         );
         self.detail_row(
             ui,
@@ -2457,29 +1910,22 @@ impl RadRustApp {
                 .as_ref()
                 .map(|s| s.reconnects.to_string())
                 .unwrap_or_else(|| "0".to_string()),
-            TEXT,
+            TEXT_PRIMARY,
         );
         if snap.as_ref().is_some_and(|s| !s.tun.requested) {
             ui.add_space(6.0);
-            Frame::new().fill(AMBER_BG).corner_radius(8).inner_margin(Margin::symmetric(10, 8)).show(ui, |ui| {
-                ui.add(egui::Label::new(label_regular("В этой комнате Wintun не активен: доступны только участники без IP-трафика. Виртуальный адаптер получает первая подключённая комната (или Wintun выключен в настройках / нет прав администратора).", 11.0, Color32::from_rgb(255, 220, 168))).wrap());
+            Frame::new().fill(SURFACE_HOVER).corner_radius(8).inner_margin(Margin::symmetric(10, 8)).show(ui, |ui| {
+                ui.add(egui::Label::new(label_regular("В этой комнате Wintun не активен: доступны только участники без IP-трафика. Виртуальный адаптер получает первая подключённая комната (или Wintun выключен в настройках / нет прав администратора).", 11.0, TEXT_SECONDARY)).wrap());
             });
         }
         if let Some(error) = snap.as_ref().and_then(|s| s.last_error.as_deref()) {
             ui.add_space(5.0);
             Frame::new()
-                .fill(DANGER_BG)
-                .corner_radius(8)
+                .fill(SURFACE_INPUT)
+                .corner_radius(RADIUS_SMALL)
                 .inner_margin(Margin::symmetric(10, 7))
                 .show(ui, |ui| {
-                    ui.add(
-                        egui::Label::new(label_regular(
-                            error,
-                            11.0,
-                            Color32::from_rgb(255, 186, 201),
-                        ))
-                        .wrap(),
-                    );
+                    ui.add(egui::Label::new(label_regular(error, 11.0, TEXT_SECONDARY)).wrap());
                 });
         }
         ui.add_space(12.0);
@@ -2488,8 +1934,8 @@ impl RadRustApp {
             130.0,
             38.0,
             "Закрыть",
-            Color32::from_rgb(145, 70, 255),
-            TEAL_HI,
+            ACCENT,
+            ACCENT_HOVER,
             Color32::WHITE,
             semibold_font(13.0),
             None,
@@ -2504,7 +1950,7 @@ impl RadRustApp {
     fn detail_row(&self, ui: &mut Ui, key: &str, value: &str, value_color: Color32) {
         ui.horizontal(|ui| {
             ui.set_min_height(22.0);
-            ui.label(label_regular(key, 12.0, MUTED));
+            ui.label(label_regular(key, 12.0, TEXT_MUTED));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add(egui::Label::new(label_semi(value, 12.0, value_color)).wrap());
             });
@@ -2529,8 +1975,8 @@ impl RadRustApp {
             .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
                 Frame::new()
-                    .fill(MODAL_BG)
-                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(108, 82, 154)))
+                    .fill(SURFACE_RAISED)
+                    .stroke(Stroke::new(1.0_f32, BORDER_CONTROL))
                     .corner_radius(15)
                     .inner_margin(Margin::same(21))
                     .show(ui, |ui| {
@@ -2551,8 +1997,8 @@ impl RadRustApp {
     fn modal_header(&mut self, ui: &mut Ui, title: &str, subtitle: &str) {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
-                ui.label(label_semi(title, 19.0, TEXT));
-                ui.label(label_regular(subtitle, 12.0, MUTED));
+                ui.label(label_semi(title, 19.0, TEXT_PRIMARY));
+                ui.label(label_regular(subtitle, 12.0, TEXT_MUTED));
             });
             ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                 if painted_button(
@@ -2561,8 +2007,8 @@ impl RadRustApp {
                     28.0,
                     "×",
                     Color32::TRANSPARENT,
-                    CARD_HOVER,
-                    MUTED,
+                    SURFACE_HOVER,
+                    TEXT_MUTED,
                     regular_font(18.0),
                     None,
                     true,
@@ -2577,24 +2023,23 @@ impl RadRustApp {
     }
 
     fn field_label(ui: &mut Ui, label: &str) {
-        ui.label(label_semi(label, 11.5, TEXT_SOFT));
+        ui.label(label_semi(label, 11.5, TEXT_SECONDARY));
         ui.add_space(-4.0);
     }
 
     fn inline_error(ui: &mut Ui, message: &str) {
         Frame::new()
-            .fill(DANGER_BG)
-            .corner_radius(8)
-            .inner_margin(Margin::symmetric(10, 7))
+            .fill(SURFACE_INPUT)
+            .corner_radius(RADIUS_SMALL)
+            .inner_margin(Margin::symmetric(12, 8))
             .show(ui, |ui| {
-                ui.add(
-                    egui::Label::new(label_regular(
-                        message.to_string(),
-                        11.5,
-                        Color32::from_rgb(255, 186, 201),
-                    ))
-                    .wrap(),
-                );
+                ui.horizontal(|ui| {
+                    ui.label(label_semi("!", 12.5, DANGER));
+                    ui.add(
+                        egui::Label::new(label_regular(message.to_string(), 11.5, TEXT_SECONDARY))
+                            .wrap(),
+                    );
+                });
             });
     }
 
@@ -2603,18 +2048,29 @@ impl RadRustApp {
         if can_wintun {
             ui.checkbox(
                 use_tun,
-                label_regular("Использовать Wintun для новых подключений", 12.5, TEXT_SOFT),
+                label_regular(
+                    "Использовать Wintun для новых подключений",
+                    12.5,
+                    TEXT_SECONDARY,
+                ),
             );
-            ui.label(label_regular("Включено: полноценный виртуальный LAN. Выключено: только участники без IP-трафика.", 10.5, FAINT));
+            ui.label(label_regular("Включено: полноценный виртуальный LAN. Выключено: только участники без IP-трафика.", 10.5, TEXT_MUTED));
         } else {
             *use_tun = false;
-            Frame::new().fill(AMBER_BG).stroke(Stroke::new(1.0_f32, Color32::from_rgb(119, 89, 43))).corner_radius(8).inner_margin(Margin::symmetric(10, 8)).show(ui, |ui| {
-                ui.add(egui::Label::new(label_regular(
-                    "GUI запущено без прав администратора. Сейчас доступны участники без IP-трафика. Для полноценного VPN закройте окно и запустите EXE от имени администратора.",
-                    11.0,
-                    Color32::from_rgb(255, 220, 168),
-                )).wrap());
-            });
+            Frame::new()
+                .fill(SURFACE_RAISED)
+                .corner_radius(RADIUS_MEDIUM)
+                .inner_margin(Margin::symmetric(14, 10))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(label_semi("!", 13.0, WARNING));
+                        ui.add(egui::Label::new(label_regular(
+                            "GUI запущено без прав администратора. Сейчас доступны участники без IP-трафика. Для полноценного VPN закройте окно и запустите EXE от имени администратора.",
+                            11.0,
+                            TEXT_SECONDARY,
+                        )).wrap());
+                    });
+                });
         }
     }
 
@@ -2645,19 +2101,19 @@ impl RadRustApp {
                     ui.label(label_semi(
                         format!("Сеть будет доступна по адресу {normalized}"),
                         11.0,
-                        Color32::from_rgb(86, 235, 187),
+                        TEXT_SECONDARY,
                     ));
                 }
                 Err(err) => {
                     ui.add_space(1.0);
-                    ui.label(label_regular(format!("{err}"), 10.8, AMBER));
+                    ui.label(label_regular(format!("{err}"), 10.8, WARNING));
                 }
             }
         } else {
             ui.label(label_regular(
                 format!("Без порта используется стандартный UDP-порт {DEFAULT_HUB_PORT}."),
                 10.5,
-                FAINT,
+                TEXT_MUTED,
             ));
         }
         ui.add_space(4.0);
@@ -2678,11 +2134,11 @@ impl RadRustApp {
                 width,
                 40.0,
                 "Отмена",
-                Color32::from_rgb(45, 38, 62),
-                CARD_HOVER,
-                TEXT_SOFT,
+                SURFACE_HOVER,
+                HAIRLINE,
+                TEXT_SECONDARY,
                 semibold_font(13.0),
-                Some(Stroke::new(1.0_f32, BORDER)),
+                Some(Stroke::new(1.0_f32, HAIRLINE)),
                 true,
             )
             .clicked()
@@ -2694,8 +2150,8 @@ impl RadRustApp {
                 width,
                 40.0,
                 "Добавить и войти",
-                Color32::from_rgb(145, 70, 255),
-                TEAL_HI,
+                ACCENT,
+                ACCENT_HOVER,
                 Color32::WHITE,
                 semibold_font(13.0),
                 None,
@@ -2743,7 +2199,7 @@ impl RadRustApp {
         ui.add(
             text_input(&mut self.settings_name, "Имя для новых подключений", 13.0).char_limit(32),
         );
-        ui.label(label_regular("Применяется к новым подключениям. Уже открытые комнаты сохраняют имя до переподключения.", 10.5, FAINT));
+        ui.label(label_regular("Применяется к новым подключениям. Уже открытые комнаты сохраняют имя до переподключения.", 10.5, TEXT_MUTED));
         ui.add_space(7.0);
         let mut enabled = self.settings_use_tun;
         Self::tun_option(ui, &mut enabled, self.model.can_wintun);
@@ -2762,11 +2218,11 @@ impl RadRustApp {
                 width,
                 40.0,
                 "Отмена",
-                Color32::from_rgb(45, 38, 62),
-                CARD_HOVER,
-                TEXT_SOFT,
+                SURFACE_HOVER,
+                HAIRLINE,
+                TEXT_SECONDARY,
                 semibold_font(13.0),
-                Some(Stroke::new(1.0_f32, BORDER)),
+                Some(Stroke::new(1.0_f32, HAIRLINE)),
                 true,
             )
             .clicked()
@@ -2778,8 +2234,8 @@ impl RadRustApp {
                 width,
                 40.0,
                 "Сохранить",
-                Color32::from_rgb(145, 70, 255),
-                TEAL_HI,
+                ACCENT,
+                ACCENT_HOVER,
                 Color32::WHITE,
                 semibold_font(13.0),
                 None,
@@ -2815,7 +2271,7 @@ impl RadRustApp {
             "RadRust VPN",
             &format!("Версия {}", env!("CARGO_PKG_VERSION")),
         );
-        ui.label(label_regular("Нативный многокомнатный VPN-клиент. Комнаты создаёт только отдельный CLI-сервер radrust-hub.", 12.5, TEXT_SOFT));
+        ui.label(label_regular("Нативный многокомнатный VPN-клиент. Комнаты создаёт только отдельный CLI-сервер radrust-hub.", 12.5, TEXT_SECONDARY));
         ui.add_space(8.0);
         for line in [
             "• Интерфейс: egui / eframe, системный рендерер Windows.",
@@ -2825,14 +2281,14 @@ impl RadRustApp {
             "• Сертификат хаба закрепляется при первом добавлении; прямой пир доказывает ключ Ed25519.",
             "• VPN: Wintun L3, IPv4, при запуске от имени администратора.",
         ] {
-            ui.label(label_regular(line, 12.0, MUTED));
+            ui.label(label_regular(line, 12.0, TEXT_MUTED));
         }
         ui.add_space(9.0);
-        Frame::new().fill(Color32::from_rgb(37, 31, 54)).corner_radius(8).inner_margin(Margin::symmetric(11, 9)).show(ui, |ui| {
+        Frame::new().fill(SURFACE_HOVER).corner_radius(RADIUS_SMALL).inner_margin(Margin::symmetric(12, 10)).show(ui, |ui| {
             ui.add(egui::Label::new(label_regular(
                 "RadRust VPN — независимая clean-room реализация на Rust. Не связана с Famatech и не совместима с оригинальным Radmin VPN, его клиентами и серверами.",
                 11.5,
-                TEXT_SOFT,
+                TEXT_SECONDARY,
             )).wrap());
         });
         ui.add_space(13.0);
@@ -2842,11 +2298,11 @@ impl RadRustApp {
                 174.0,
                 38.0,
                 "Лицензия Wintun",
-                Color32::from_rgb(45, 38, 62),
-                CARD_HOVER,
-                TEXT_SOFT,
+                SURFACE_HOVER,
+                HAIRLINE,
+                TEXT_SECONDARY,
                 semibold_font(12.5),
-                Some(Stroke::new(1.0_f32, BORDER)),
+                Some(Stroke::new(1.0_f32, HAIRLINE)),
                 true,
             )
             .on_hover_text("Официальный Wintun встроен в этот EXE; показать полный текст лицензии")
@@ -2859,8 +2315,8 @@ impl RadRustApp {
                 130.0,
                 38.0,
                 "Закрыть",
-                Color32::from_rgb(145, 70, 255),
-                TEAL_HI,
+                ACCENT,
+                ACCENT_HOVER,
                 Color32::WHITE,
                 semibold_font(13.0),
                 None,
@@ -2888,12 +2344,12 @@ impl RadRustApp {
                 radrust::wintun_embedded::EMBEDDED_WINTUN_SHA256
             ),
             10.8,
-            MUTED,
+            TEXT_MUTED,
         ));
         ui.add_space(7.0);
         Frame::new()
-            .fill(PANEL_DARK)
-            .stroke(Stroke::new(1.0_f32, BORDER))
+            .fill(SURFACE_INPUT)
+            .stroke(Stroke::new(1.0_f32, HAIRLINE))
             .corner_radius(9)
             .inner_margin(Margin::same(11))
             .show(ui, |ui| {
@@ -2907,7 +2363,7 @@ impl RadRustApp {
                             egui::Label::new(label_regular(
                                 radrust::wintun_embedded::EMBEDDED_WINTUN_LICENSE,
                                 10.8,
-                                TEXT_SOFT,
+                                TEXT_SECONDARY,
                             ))
                             .wrap(),
                         );
@@ -2920,11 +2376,11 @@ impl RadRustApp {
                 130.0,
                 38.0,
                 "Назад",
-                Color32::from_rgb(45, 38, 62),
-                CARD_HOVER,
-                TEXT_SOFT,
+                SURFACE_HOVER,
+                HAIRLINE,
+                TEXT_SECONDARY,
                 semibold_font(13.0),
-                Some(Stroke::new(1.0_f32, BORDER)),
+                Some(Stroke::new(1.0_f32, HAIRLINE)),
                 true,
             )
             .clicked()
@@ -2936,8 +2392,8 @@ impl RadRustApp {
                 130.0,
                 38.0,
                 "Закрыть",
-                Color32::from_rgb(145, 70, 255),
-                TEAL_HI,
+                ACCENT,
+                ACCENT_HOVER,
                 Color32::WHITE,
                 semibold_font(13.0),
                 None,
@@ -2959,7 +2415,7 @@ impl RadRustApp {
         ui.add(egui::Label::new(label_regular(
             "Сохранённый адрес, профиль и закреплённый сертификат этой комнаты будут удалены с этого компьютера. Если комната подключена, она будет отключена. Сам CLI-сервер и другие участники затронуты не будут.",
             12.5,
-            TEXT_SOFT,
+            TEXT_SECONDARY,
         )).wrap());
         ui.add_space(13.0);
         let mut confirm = false;
@@ -2971,11 +2427,11 @@ impl RadRustApp {
                 width,
                 40.0,
                 "Отмена",
-                Color32::from_rgb(45, 38, 62),
-                CARD_HOVER,
-                TEXT_SOFT,
+                SURFACE_HOVER,
+                HAIRLINE,
+                TEXT_SECONDARY,
                 semibold_font(13.0),
-                Some(Stroke::new(1.0_f32, BORDER)),
+                Some(Stroke::new(1.0_f32, HAIRLINE)),
                 true,
             )
             .clicked()
@@ -2987,8 +2443,8 @@ impl RadRustApp {
                 width,
                 40.0,
                 "Удалить комнату",
-                Color32::from_rgb(153, 38, 65),
-                Color32::from_rgb(201, 49, 84),
+                DANGER_FILL,
+                DANGER_FILL_HOVER,
                 Color32::WHITE,
                 semibold_font(13.0),
                 None,
@@ -3023,61 +2479,46 @@ impl RadRustApp {
             self.toast = None;
             return;
         }
-        ctx.request_repaint_after(Duration::from_millis(16));
-        let elapsed_s = elapsed.as_secs_f32();
-        let total_s = duration.as_secs_f32();
-        let enter = ease_out_cubic((elapsed_s / 0.20).min(1.0));
-        let visible = ((total_s - elapsed_s) / 0.30).clamp(0.0, 1.0);
-        let alpha = enter * visible;
-        let rise = (1.0 - enter) * 18.0;
-        let accent = toast.tone.accent();
-        let background = toast.tone.background();
-        let text_color = with_alpha(Color32::from_rgb(247, 245, 252), alpha);
-        let remaining = (1.0 - elapsed_s / total_s).clamp(0.0, 1.0);
+        // One wake-up at expiry. No slide, progress bar or 60 Hz repaint loop.
+        ctx.request_repaint_after(duration - elapsed);
         egui::Area::new(Id::new("toast"))
             .order(Order::Tooltip)
             .interactable(false)
-            .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -24.0 + rise))
+            .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -20.0))
             .show(ctx, |ui| {
                 Frame::new()
-                    .fill(with_alpha(background, alpha * 0.98))
-                    .stroke(Stroke::new(1.0_f32, with_alpha(accent, alpha * 0.78)))
-                    .corner_radius(11)
+                    .fill(SURFACE_RAISED)
+                    .corner_radius(RADIUS_MEDIUM)
                     .inner_margin(Margin::symmetric(14, 10))
                     .show(ui, |ui| {
-                        ui.set_min_width(226.0);
-                        ui.spacing_mut().item_spacing.y = 5.0;
+                        ui.set_min_width(210.0);
                         ui.horizontal(|ui| {
-                            let (icon_rect, _) =
-                                ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
-                            paint_toast_icon(ui.painter(), icon_rect, toast.tone, alpha);
-                            ui.add(egui::Label::new(
-                                RichText::new(&toast.message)
-                                    .size(12.5)
-                                    .color(text_color)
-                                    .family(semibold()),
-                            ));
+                            ui.spacing_mut().item_spacing.x = 7.0;
+                            match toast.tone {
+                                ToastTone::Success => {
+                                    let (rect, _) =
+                                        ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+                                    paint_check_mark(ui.painter(), rect.center(), 14.0, SUCCESS);
+                                }
+                                ToastTone::Warning => {
+                                    let (rect, _) =
+                                        ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+                                    ui.painter().text(
+                                        rect.center(),
+                                        Align2::CENTER_CENTER,
+                                        "!",
+                                        semibold_font(12.0),
+                                        WARNING,
+                                    );
+                                }
+                                ToastTone::Info => {}
+                            }
+                            ui.add(egui::Label::new(label_regular(
+                                toast.message.clone(),
+                                12.5,
+                                TEXT_PRIMARY,
+                            )));
                         });
-                        let width = ui.available_width().max(226.0);
-                        let (track, _) =
-                            ui.allocate_exact_size(Vec2::new(width, 2.0), Sense::hover());
-                        let painter = ui.painter();
-                        painter.rect_filled(
-                            track,
-                            CornerRadius::same(1),
-                            with_alpha(Color32::from_rgb(58, 49, 82), alpha),
-                        );
-                        if remaining > 0.0 {
-                            let fill = Rect::from_min_size(
-                                track.min,
-                                Vec2::new((track.width() * remaining).max(1.0), track.height()),
-                            );
-                            painter.rect_filled(
-                                fill,
-                                CornerRadius::same(1),
-                                with_alpha(accent, alpha * 0.9),
-                            );
-                        }
                     });
             });
     }
@@ -3251,30 +2692,23 @@ impl eframe::App for RadRustApp {
         self.sync_model();
         #[cfg(debug_assertions)]
         self.debug_tick();
-        if self
-            .copy_feedback
-            .as_ref()
-            .is_some_and(|feedback| feedback.started.elapsed() >= COPY_FX_DURATION)
-        {
-            self.copy_feedback = None;
+        if let Some(feedback) = &self.copy_feedback {
+            let elapsed = feedback.started.elapsed();
+            if elapsed >= COPY_FX_DURATION {
+                self.copy_feedback = None;
+            } else if elapsed < COPY_FEEDBACK_HOLD {
+                // No frames are needed while the copied address simply stays green.
+                ctx.request_repaint_after(COPY_FEEDBACK_HOLD - elapsed);
+            } else {
+                // Only the final 120 ms colour return eases back.
+                ctx.request_repaint_after(Duration::from_millis(16));
+            }
         }
-        let diagnostic_running = self.model.snapshots.values().any(|snapshot| {
-            snapshot.peers.iter().any(|peer| {
-                matches!(
-                    peer.diagnostic.as_ref().map(|value| value.phase),
-                    Some(DiagnosticPhase::Running)
-                )
-            })
-        });
-        let frame_delay = if self.copy_feedback.is_some() || diagnostic_running {
-            16
-        } else {
-            100
-        };
-        ctx.request_repaint_after(Duration::from_millis(frame_delay));
+        // Backend state polling only; running diagnostics have no animation timer.
+        ctx.request_repaint_after(Duration::from_millis(100));
         self.paint_title_bar(ctx);
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(BG).inner_margin(Margin {
+            .frame(Frame::new().fill(CANVAS).inner_margin(Margin {
                 left: 9,
                 right: 9,
                 top: 2,
@@ -3347,3 +2781,6 @@ fn main() -> eframe::Result<()> {
     }
     result
 }
+
+#[cfg(test)]
+include!("radrust_gui/theme_tests.rs");
