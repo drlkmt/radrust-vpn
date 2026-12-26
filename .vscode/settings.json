@@ -1,0 +1,52 @@
+{
+  "rust-analyzer.cargo.allTargets": true,
+  "rust-analyzer.check.command": "clippy",
+  "rust-analyzer.check.allTargets": true,
+  "rust-analyzer.check.extraArgs": [
+    "--locked",
+    "--",
+    "-D",
+    "warnings"
+  ],
+  "rust-analyzer.check.extraEnv": {
+    "RUST_BACKTRACE": "1"
+  },
+  "rust-analyzer.cargo.extraEnv": {
+    "RUST_BACKTRACE": "1"
+  },
+  "rust-analyzer.inlayHints.chainingHints.enable": true,
+  "rust-analyzer.inlayHints.typeHints.enable": true,
+  "editor.formatOnSave": false,
+  "[rust]": {
+    "editor.formatOnSave": true,
+    "editor.defaultFormatter": "rust-lang.rust-analyzer",
+    "editor.tabSize": 4
+  },
+  "[toml]": {
+    "editor.defaultFormatter": "tamasfe.even-better-toml",
+    "editor.tabSize": 4
+  },
+  "[markdown]": {
+    "editor.tabSize": 2,
+    "files.trimTrailingWhitespace": false
+  },
+  "[powershell]": {
+    "editor.tabSize": 4
+  },
+  "[yaml]": {
+    "editor.tabSize": 2
+  },
+  "files.watcherExclude": {
+    "**/target/**": true,
+    "**/target-wsl/**": true,
+    "**/.git/objects/**": true
+  },
+  "search.exclude": {
+    "**/target/**": true,
+    "**/target-wsl/**": true,
+    "**/bin/radrust-hub-state/**": true
+  },
+  "files.encoding": "utf8",
+  "files.eol": "\n",
+  "terminal.integrated.cwd": "${workspaceFolder}"
+}

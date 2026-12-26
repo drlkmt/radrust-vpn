@@ -1,0 +1,263 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Validate release tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.validate.outputs.version }}
+      prerelease: ${{ steps.validate.outputs.prerelease }}
+    steps:
+      - name: Checkout tagged commit
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate version, notes, and main branch
+        id: validate
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${{ github.ref_name }}"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Tag '$tag' is not a valid release version" >&2
+            exit 1
+          fi
+          version="${tag#v}"
+          package_version="$(cargo metadata --no-deps --format-version 1 --locked | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')"
+          if [[ "$version" != "$package_version" ]]; then
+            echo "Tag version $version does not match Cargo.toml version $package_version" >&2
+            exit 1
+          fi
+          notes="docs/releases/${version}.md"
+          if [[ ! -s "$notes" ]]; then
+            echo "Missing release notes: $notes" >&2
+            exit 1
+          fi
+          git fetch --no-tags --depth=1 origin main:refs/remotes/origin/main
+          if [[ "$(git rev-parse HEAD)" != "$(git rev-parse refs/remotes/origin/main)" ]]; then
+            echo "Release tag must point to the current main commit" >&2
+            exit 1
+          fi
+          prerelease=false
+          if [[ "$version" == *-* ]]; then prerelease=true; fi
+          echo "Release ${tag}: version=$version prerelease=$prerelease"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+
+  build-windows:
+    name: Build Windows release assets
+    needs: prepare
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install MinGW-w64 UCRT64
+        uses: msys2/setup-msys2@v2.35.0
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-gcc
+
+      - name: Install Rust GNU toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component rustfmt,clippy
+          rustup default stable-x86_64-pc-windows-gnu
+          Add-Content -Path $env:GITHUB_PATH -Value 'C:\msys64\ucrt64\bin'
+          Add-Content -Path $env:GITHUB_ENV -Value 'RUST_BACKTRACE=1'
+
+      - name: Verify toolchain and formatting
+        shell: pwsh
+        run: |
+          rustc --version
+          gcc --version | Select-Object -First 1
+          windres --version | Select-Object -First 1
+          cargo fmt --all -- --check
+
+      - name: Lint and test
+        shell: pwsh
+        run: |
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --workspace --all-targets --locked --no-fail-fast
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build and stage Windows binaries
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --release --locked --bins
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $stage = Join-Path $env:RUNNER_TEMP 'release-windows'
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item 'target\release\radrust.exe' (Join-Path $stage "radrust-v$env:VERSION-windows-x64.exe")
+          Copy-Item 'target\release\radrust-cli.exe' (Join-Path $stage "radrust-cli-v$env:VERSION-windows-x64.exe")
+          Copy-Item 'target\release\radrust-hub.exe' (Join-Path $stage "radrust-hub-v$env:VERSION-windows-x64.exe")
+          Get-ChildItem -LiteralPath $stage | ForEach-Object { '{0}  {1} bytes' -f $_.Name, $_.Length }
+
+      - name: Upload Windows release payload
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-windows
+          path: ${{ env.RUNNER_TEMP }}/release-windows/*
+          if-no-files-found: error
+          retention-days: 7
+
+  build-linux:
+    name: Build static Linux release assets
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux build dependencies
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc musl-tools pkg-config
+
+      - name: Install Rust and musl target
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+          rustup target add x86_64-unknown-linux-musl
+          rustc --version
+          musl-gcc --version | head -n 1
+
+      - name: Check, lint, and test portable core
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fmt --all -- --check
+          cargo clippy --locked --lib --bin radrust-hub --examples -- -D warnings
+          cargo test --locked --lib --bin radrust-hub --no-fail-fast
+
+      - name: Build and stage static Linux hub
+        shell: bash
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --target x86_64-unknown-linux-musl --bin radrust-hub
+          bin=target/x86_64-unknown-linux-musl/release/radrust-hub
+          file "$bin"
+          ldd "$bin" > /tmp/radrust-release-ldd.txt 2>&1 || true
+          cat /tmp/radrust-release-ldd.txt
+          grep -q 'statically linked' /tmp/radrust-release-ldd.txt
+          name="radrust-hub-v${VERSION}-linux-x64"
+          out="$RUNNER_TEMP/release-linux"
+          mkdir -p "$RUNNER_TEMP/stage/$name" "$out"
+          install -m 0755 "$bin" "$RUNNER_TEMP/stage/$name/radrust-hub"
+          install -m 0755 "$bin" "$out/$name"
+          tar --sort=name --mtime='UTC 2026-12-26' --owner=0 --group=0 --numeric-owner -C "$RUNNER_TEMP/stage" -czf "$out/$name.tar.gz" "$name"
+          ls -lh "$out"
+
+      - name: Upload Linux release payload
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-linux
+          path: ${{ env.RUNNER_TEMP }}/release-linux/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: [prepare, build-windows, build-linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout release metadata
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download built release payloads
+        uses: actions/download-artifact@v8.0.2
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate and verify SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          files=(
+            "radrust-v${VERSION}-windows-x64.exe"
+            "radrust-cli-v${VERSION}-windows-x64.exe"
+            "radrust-hub-v${VERSION}-windows-x64.exe"
+            "radrust-hub-v${VERSION}-linux-x64"
+            "radrust-hub-v${VERSION}-linux-x64.tar.gz"
+          )
+          for file in "${files[@]}"; do
+            if [[ ! -s "$file" ]]; then echo "Missing release asset: $file" >&2; exit 1; fi
+          done
+          sha256sum "${files[@]}" | tee "SHA256SUMS-v${VERSION}.txt"
+          sha256sum --check "SHA256SUMS-v${VERSION}.txt"
+          ls -lh
+
+      - name: Stage draft, upload assets, then publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          title="RadRust VPN $TAG"
+          notes="docs/releases/$VERSION.md"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            is_draft="$(gh release view "$TAG" --json isDraft --jq .isDraft)"
+            if [[ "$is_draft" != "true" ]]; then
+              echo "Release $TAG is already published; refusing to overwrite it."
+              exit 0
+            fi
+            echo "Resuming draft release $TAG"
+            gh release upload "$TAG" release-assets/* --clobber
+            gh release edit "$TAG" --title "$title" --notes-file "$notes"
+          else
+            gh release create "$TAG" release-assets/* --draft --verify-tag --title "$title" --notes-file "$notes"
+          fi
+          if [[ "$PRERELEASE" == "true" ]]; then
+            gh release edit "$TAG" --draft=false --prerelease
+          else
+            gh release edit "$TAG" --draft=false --latest
+          fi
+
+      - name: Show published release summary
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release view "$TAG" --json name,tagName,url,isDraft,isPrerelease,assets

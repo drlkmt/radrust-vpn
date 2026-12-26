@@ -1,0 +1,120 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-gnu:
+    name: Windows x64 (GNU)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install MinGW-w64 UCRT64
+        uses: msys2/setup-msys2@v2.35.0
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-gcc
+
+      - name: Install Rust GNU toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component rustfmt,clippy
+          rustup default stable-x86_64-pc-windows-gnu
+          Add-Content -Path $env:GITHUB_PATH -Value 'C:\msys64\ucrt64\bin'
+          Add-Content -Path $env:GITHUB_ENV -Value 'RUST_BACKTRACE=1'
+
+      - name: Verify toolchain
+        shell: pwsh
+        run: |
+          rustc --version
+          cargo --version
+          gcc --version | Select-Object -First 1
+          windres --version | Select-Object -First 1
+          dlltool --version | Select-Object -First 1
+
+      - name: Check formatting
+        shell: pwsh
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (all targets, warnings denied)
+        shell: pwsh
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Tests
+        shell: pwsh
+        run: cargo test --workspace --all-targets --locked --no-fail-fast
+
+      - name: Build optimized binaries
+        shell: pwsh
+        run: cargo build --release --locked --bins
+
+  linux-portable:
+    name: Linux portable hub (musl)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux build dependencies
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc musl-tools pkg-config
+
+      - name: Install Rust and musl target
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+          rustup target add x86_64-unknown-linux-musl
+          rustc --version
+          cargo --version
+          gcc --version | head -n 1
+          musl-gcc --version | head -n 1
+
+      - name: Check formatting
+        shell: bash
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (portable targets, warnings denied)
+        shell: bash
+        run: cargo clippy --locked --lib --bin radrust-hub --examples -- -D warnings
+
+      - name: Portable core tests
+        shell: bash
+        run: cargo test --locked --lib --bin radrust-hub --no-fail-fast
+
+      - name: Build static Linux hub
+        shell: bash
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+        run: cargo build --release --locked --target x86_64-unknown-linux-musl --bin radrust-hub
+
+      - name: Verify static ELF
+        shell: bash
+        run: |
+          bin=target/x86_64-unknown-linux-musl/release/radrust-hub
+          file "$bin"
+          file "$bin" | grep -q 'ELF 64-bit LSB'
+          ldd "$bin" > /tmp/radrust-ldd.txt 2>&1 || true
+          cat /tmp/radrust-ldd.txt
+          grep -q 'statically linked' /tmp/radrust-ldd.txt

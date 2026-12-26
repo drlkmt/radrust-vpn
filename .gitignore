@@ -1,0 +1,38 @@
+# Build output
+/target/
+/target-wsl/
+/.dev-tmp/*
+!/.dev-tmp/.gitkeep
+/.e2e/
+/.verify/
+**/*.rs.bk
+
+# Runtime state and secrets — never commit profiles, invites or hub private keys
+/bin/radrust-hub-state/
+/.radrust*/
+/hub-state/
+/room-*/
+*.rrv
+*.invite.json
+
+# Local tooling / coverage / logs
+/bin.7z
+/coverage/
+/lcov.info
+*.profraw
+*.profdata
+*.log
+/.scratch/
+
+# Environment and editor-local overrides
+/.env
+.env.*
+!/.env.example
+/.vscode/settings.local.json
+*.local.*
+
+# OS / editor swap files
+Thumbs.db
+.DS_Store
+*~
+*.swp

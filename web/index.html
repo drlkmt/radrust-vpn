@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="radrust-token" content="{{TOKEN}}">
+  <meta name="color-scheme" content="dark">
+  <title>RadRust VPN</title>
+  <link rel="icon" type="image/svg+xml" href="/logo.svg">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body data-state="starting">
+  <div class="ambient ambient-a" aria-hidden="true"></div>
+  <div class="ambient ambient-b" aria-hidden="true"></div>
+
+  <div class="app">
+    <aside class="sidebar">
+      <a class="brand" href="#overview" aria-label="RadRust VPN — на главную">
+        <img src="/logo.svg" width="44" height="44" alt="">
+        <span class="brand-copy">
+          <span class="brand-name">RadRust</span>
+          <span class="brand-sub">VPN</span>
+        </span>
+      </a>
+
+      <nav class="nav" aria-label="Разделы панели">
+        <button class="nav-item active" type="button" data-target="overview">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4V4Zm10 0h6v6h-6V4ZM4 14h6v6H4v-6Zm10 0h6v6h-6v-6Z"/></svg>
+          <span>Обзор</span>
+        </button>
+        <button class="nav-item" type="button" data-target="peers-section">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 11a4 4 0 1 0-3.9-5 4 4 0 0 0 3.9 5ZM8 12a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm8 1c-3 0-6 1.6-6 4.5V20h12v-2.5c0-2.9-3-4.5-6-4.5ZM8 14c-2.8 0-6 1.4-6 4.2V20h5v-2.5c0-1.1.4-2.1 1.1-2.9A10 10 0 0 0 8 14Z"/></svg>
+          <span>Устройства</span>
+          <span class="nav-count" id="nav-peer-count">0</span>
+        </button>
+      </nav>
+
+      <div class="side-status" aria-live="polite">
+        <span class="status-orb" id="side-orb"></span>
+        <div class="side-status-copy">
+          <strong id="side-state">Запуск…</strong>
+          <span id="side-network">Подключение к хабу</span>
+        </div>
+      </div>
+
+      <div class="side-tech" aria-label="Технологии">
+        <span>Rust</span><i></i><span>QUIC</span><i></i><span>Wintun</span>
+      </div>
+      <div class="side-footer">RadRust VPN <span>v{{VERSION}}</span></div>
+    </aside>
+
+    <main class="main" id="overview">
+      <header class="topbar">
+        <div class="topbar-title">
+          <p class="eyebrow">ВИРТУАЛЬНАЯ ЛОКАЛЬНАЯ СЕТЬ</p>
+          <h1 id="net-title">Загрузка…</h1>
+        </div>
+        <div class="top-actions">
+          <button class="btn btn-glass" id="copy-invite" type="button" title="Скопировать секретный инвайт сети">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 12a3 3 0 0 1 0 4.2l-3.5 3.5a3 3 0 0 1-4.2-4.2l1.5-1.5 1.4 1.4-1.5 1.5a1 1 0 0 0 1.4 1.4l3.5-3.5a1 1 0 0 0 0-1.4L12.2 12l1.4-1.4L15 12Zm-2.2-7.7a3 3 0 0 1 4.2 4.2l-1.5 1.5-1.4-1.4 1.5-1.5a1 1 0 0 0-1.4-1.4l-3.5 3.5a1 1 0 0 0 0 1.4l1.4 1.4-1.4 1.4-1.4-1.4a3 3 0 0 1 0-4.2l3.5-3.5Z"/></svg>
+            <span>Пригласить</span>
+          </button>
+          <button class="btn btn-danger" id="disconnect" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a1 1 0 0 1 1 1v7a1 1 0 1 1-2 0V4a1 1 0 0 1 1-1Zm-5.3 3.3a1 1 0 0 1 0 1.4L5.4 9A8 8 0 1 0 18.6 9l-1.3-1.3a1 1 0 1 1 1.4-1.4L21 7.9a10 10 0 1 1-14.1 0l1.4-1.4a1 1 0 0 1 1.4 0Z"/></svg>
+            <span id="disconnect-label">Отключиться</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="banner banner-error" id="error-banner" role="alert" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 1.5 21h21L12 2Zm0 6a1 1 0 0 1 1 1v5a1 1 0 1 1-2 0V9a1 1 0 0 1 1-1Zm0 10.2a1.2 1.2 0 1 1 0-2.4 1.2 1.2 0 0 1 0 2.4Z"/></svg>
+        <div><strong>Что-то пошло не так</strong><span id="error-text"></span></div>
+      </div>
+      <div class="banner banner-warn" id="reconnect-banner" role="status" hidden>
+        <span class="spinner" aria-hidden="true"></span>
+        <div><strong>Восстанавливаем защищённое соединение…</strong><span id="reconnect-text"></span></div>
+      </div>
+
+      <section class="hero" aria-labelledby="hero-heading">
+        <div class="hero-copy">
+          <div class="live-pill" id="live-pill">
+            <span class="live-dot"></span>
+            <span id="hero-badge">Подключение…</span>
+          </div>
+          <h2 id="hero-heading">Ваша сеть.<br><span>Только ваши устройства.</span></h2>
+      <p class="hero-lead">Защищённый туннель поверх интернета. Объединяйте компьютеры в одну виртуальную сеть и работайте с ними напрямую — без сложной настройки.</p>
+          <div class="ip-ticket">
+            <div class="ip-ticket-copy">
+              <span class="ticket-label">ВАШ АДРЕС В СЕТИ</span>
+              <code id="my-ip">—</code>
+            </div>
+            <button class="icon-btn" id="copy-ip" type="button" aria-label="Скопировать виртуальный IP" title="Скопировать IP" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2h9a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-2v-2h2V4H9v2H7V4a2 2 0 0 1 2-2Zm-3 6h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2Zm0 2v10h9V10H6Z"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="hero-visual" aria-hidden="true">
+          <div class="radar">
+            <div class="radar-ring ring-outer"></div>
+            <div class="radar-ring ring-mid"></div>
+            <div class="radar-ring ring-inner"></div>
+            <div class="radar-sweep"></div>
+            <div class="radar-cross cross-x"></div>
+            <div class="radar-cross cross-y"></div>
+            <div class="radar-glow"></div>
+            <div id="radar-nodes"></div>
+            <div class="radar-core">
+              <img src="/logo.svg" width="72" height="72" alt="">
+            </div>
+          </div>
+          <div class="hero-visual-caption"><span></span><span id="radar-caption">Защищённый периметр</span><span></span></div>
+        </div>
+      </section>
+
+      <section class="stats-grid" aria-label="Состояние подключения">
+        <article class="stat-card">
+          <div class="stat-head"><span class="stat-icon tint-cyan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 11a4 4 0 1 0-3.9-5 4 4 0 0 0 3.9 5ZM8 12a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm8 1c-3 0-6 1.6-6 4.5V20h12v-2.5c0-2.9-3-4.5-6-4.5ZM8 14c-2.8 0-6 1.4-6 4.2V20h5v-2.5c0-1.1.4-2.1 1.1-2.9A10 10 0 0 0 8 14Z"/></svg></span><span class="stat-label">В сети сейчас</span></div>
+          <div class="stat-value"><strong id="peer-count">0</strong><span id="peer-word">устройств</span></div>
+          <div class="stat-foot" id="peer-foot">Ожидаем подключение</div>
+        </article>
+        <article class="stat-card">
+          <div class="stat-head"><span class="stat-icon tint-blue"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21 2 9l4-3 6 4.5L18 6l4 3-10 12Zm0-10.6L8.7 8.2 6.4 7.1 4.6 9l7.4 8.9L19.4 9l-1.8-1.9-2.3 1.1L12 10.4Z"/></svg></span><span class="stat-label">Получено из сети</span></div>
+          <div class="stat-value"><strong id="rx-bytes">0 Б</strong><span id="rx-packets">0 пакетов</span></div>
+          <div class="stat-foot">Расшифрованный трафик для вашего IP</div>
+        </article>
+        <article class="stat-card">
+          <div class="stat-head"><span class="stat-icon tint-violet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 22 15l-4 3-6-4.5L6 18l-4-3L12 3Zm0 5.6L6.2 15l1.8 1.3 4-3 4 3 1.8-1.3L12 8.6Z"/></svg></span><span class="stat-label">Отправлено в сеть</span></div>
+          <div class="stat-value"><strong id="tx-bytes">0 Б</strong><span id="tx-packets">0 пакетов</span></div>
+          <div class="stat-foot"><span id="drop-count">0</span> пакетов отброшено защитой</div>
+        </article>
+        <article class="stat-card">
+          <div class="stat-head"><span class="stat-icon tint-amber"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 5v6c0 5.6 3.8 10.5 9 11.8 5.2-1.3 9-6.2 9-11.8V5l-9-3Zm0 2.2L19 6.6V11c0 4.5-2.9 8.5-7 9.7V4.2Zm-2 5.3v7l5-3.5-5-3.5Z"/></svg></span><span class="stat-label">Виртуальный адаптер</span></div>
+          <div class="stat-value"><strong id="tun-mode">—</strong></div>
+          <div class="stat-foot" id="tun-foot">Ожидаем назначение адреса</div>
+        </article>
+      </section>
+
+      <section class="workspace">
+        <article class="panel peers-panel" id="peers-section" aria-labelledby="peers-heading">
+          <header class="panel-head">
+            <div>
+              <h3 id="peers-heading">Участники сети</h3>
+              <p>Устройства, которые сейчас в вашей виртуальной сети</p>
+            </div>
+            <span class="chip" id="peers-chip">0 онлайн</span>
+          </header>
+          <div class="peer-list" id="peers-list" aria-live="polite"></div>
+        </article>
+
+      </section>
+
+      <footer class="page-footer">
+        <span>RadRust VPN — независимый открытый клиент виртуальной локальной сети на Rust.</span>
+        <span>Не связан с Famatech и не совместим с серверами Radmin VPN.</span>
+      </footer>
+    </main>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

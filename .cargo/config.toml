@@ -1,0 +1,18 @@
+# Shared Cargo aliases for RadRust developers.
+# Prefer `scripts/dev.ps1 <task>` on Windows and `scripts/dev.sh <task>` in WSL/Linux;
+# the aliases below are handy for quick individual commands.
+
+[alias]
+check-all = "check --workspace --all-targets --locked"
+test-all = "test --workspace --all-targets --locked"
+nt = "nextest run --workspace --all-targets --locked"
+lint = "clippy --workspace --all-targets --locked -- -D warnings"
+fmt-check = "fmt --all -- --check"
+
+# Build scripts for ring use a project-local temporary directory. This avoids
+# Windows temp-directory ACL surprises and keeps compiler scratch out of %TEMP%.
+# The directory is tracked with a placeholder and otherwise ignored by Git.
+[env]
+TMP = { value = ".dev-tmp", relative = true }
+TEMP = { value = ".dev-tmp", relative = true }
+RUST_BACKTRACE = "1"

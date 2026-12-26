@@ -1,0 +1,36 @@
+* text=auto eol=lf
+
+# Source and project configuration
+*.rs text eol=lf
+*.toml text eol=lf
+*.md text eol=lf
+*.ps1 text eol=lf
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+*.svg text eol=lf
+*.css text eol=lf
+*.js text eol=lf
+*.html text eol=lf
+
+# Windows scripts
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary artifacts and test payloads
+*.exe binary
+*.dll binary
+*.sys binary
+*.ico binary
+*.png binary
+*.jpg binary
+*.rgba binary
+*.7z binary
+*.gz binary
+*.o binary
+*.rlib binary
+
+# Keep generated lockfile and vendored license text intact
+Cargo.lock text eol=lf
+vendor/** -text

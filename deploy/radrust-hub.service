@@ -1,0 +1,24 @@
+[Unit]
+Description=RadRust Hub — encrypted room server (independent Radmin-style VPN)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=radrust
+Group=radrust
+# Edit --state/--listen/--name/--endpoint for your server. Use a DNS name or
+# the public VPS IP in --endpoint so clients know which address to add.
+ExecStart=/opt/radrust/radrust-hub --state /var/lib/radrust-hub --listen 0.0.0.0:42801 --endpoint vpn.example.com:42801 --name "Friends"
+Restart=on-failure
+RestartSec=3
+# radrust-hub is a small portable Rust binary; it only needs its state dir.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/radrust-hub
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

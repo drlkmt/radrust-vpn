@@ -1,0 +1,65 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "lldb",
+      "request": "launch",
+      "name": "RadRust: debug Windows GUI",
+      "cargo": {
+        "args": [
+          "build",
+          "--bin",
+          "radrust",
+          "--locked"
+        ],
+        "filter": {
+          "name": "radrust",
+          "kind": "bin"
+        }
+      },
+      "program": "${workspaceFolder}/target/debug/radrust.exe",
+      "cwd": "${workspaceFolder}",
+      "env": {
+        "RADRUST_GUI_DATA": "${workspaceFolder}/target/dev-gui-profile",
+        "RUST_BACKTRACE": "1"
+      },
+      "sourceLanguages": [
+        "rust"
+      ],
+      "expressions": "rust"
+    },
+    {
+      "type": "lldb",
+      "request": "launch",
+      "name": "RadRust: debug hub (loopback dev room)",
+      "cargo": {
+        "args": [
+          "build",
+          "--bin",
+          "radrust-hub",
+          "--locked"
+        ],
+        "filter": {
+          "name": "radrust-hub",
+          "kind": "bin"
+        }
+      },
+      "program": "${workspaceFolder}/target/debug/radrust-hub.exe",
+      "args": [
+        "--name",
+        "Dev Room",
+        "--listen",
+        "127.0.0.1:42891",
+        "--endpoint",
+        "127.0.0.1:42891",
+        "--state",
+        "${workspaceFolder}/target/dev-hub-state"
+      ],
+      "cwd": "${workspaceFolder}",
+      "sourceLanguages": [
+        "rust"
+      ],
+      "expressions": "rust"
+    }
+  ]
+}
