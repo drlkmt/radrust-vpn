@@ -42,7 +42,7 @@ jobs:
             echo "Tag version $version does not match Cargo.toml version $package_version" >&2
             exit 1
           fi
-          notes="docs/releases/${version}.md"
+          notes="docs/releases/v${version}.md"
           if [[ ! -s "$notes" ]]; then
             echo "Missing release notes: $notes" >&2
             exit 1
@@ -237,7 +237,7 @@ jobs:
         run: |
           set -euo pipefail
           title="RadRust VPN $TAG"
-          notes="docs/releases/$VERSION.md"
+          notes="docs/releases/v$VERSION.md"
           if gh release view "$TAG" >/dev/null 2>&1; then
             is_draft="$(gh release view "$TAG" --json isDraft --jq .isDraft)"
             if [[ "$is_draft" != "true" ]]; then
