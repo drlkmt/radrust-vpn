@@ -110,16 +110,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $stage = Join-Path $env:RUNNER_TEMP 'release-windows'
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item 'target\release\radrust.exe' (Join-Path $stage "radrust-v$env:VERSION-windows-x64.exe")
-          Copy-Item 'target\release\radrust-cli.exe' (Join-Path $stage "radrust-cli-v$env:VERSION-windows-x64.exe")
-          Copy-Item 'target\release\radrust-hub.exe' (Join-Path $stage "radrust-hub-v$env:VERSION-windows-x64.exe")
+          Copy-Item 'target\release\radrust.exe' (Join-Path $stage "radrust-v$($env:VERSION)-windows-x64.exe")
+          Copy-Item 'target\release\radrust-cli.exe' (Join-Path $stage "radrust-cli-v$($env:VERSION)-windows-x64.exe")
+          Copy-Item 'target\release\radrust-hub.exe' (Join-Path $stage "radrust-hub-v$($env:VERSION)-windows-x64.exe")
           Get-ChildItem -LiteralPath $stage | ForEach-Object { '{0}  {1} bytes' -f $_.Name, $_.Length }
 
       - name: Upload Windows release payload
         uses: actions/upload-artifact@v7.0.2
         with:
           name: release-windows
-          path: ${{ env.RUNNER_TEMP }}/release-windows/*
+          path: ${{ runner.temp }}/release-windows/*
           if-no-files-found: error
           retention-days: 7
 
@@ -183,7 +183,7 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: release-linux
-          path: ${{ env.RUNNER_TEMP }}/release-linux/*
+          path: ${{ runner.temp }}/release-linux/*
           if-no-files-found: error
           retention-days: 7
 
