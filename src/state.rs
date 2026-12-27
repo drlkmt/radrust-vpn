@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,7 +8,7 @@ use tokio::sync::{mpsc, RwLock};
 
 use crate::diagnostics::{DiagnosticKind, PeerDiagnostic};
 use crate::invite::Invite;
-use crate::ports::PortListenerState;
+use crate::ports::{PendingPortChecks, PortListenerState};
 use crate::protocol::{PeerInfo, DEFAULT_MTU};
 use crate::storage::ClientProfile;
 use crate::topology::{TopologyRoute, TopologySnapshot};
@@ -189,7 +188,7 @@ struct Inner {
     invite_token: String,
     state_dir: PathBuf,
     topology_watch: AtomicBool,
-    port_pending: std::sync::Mutex<HashMap<u64, (String, std::time::Instant)>>,
+    port_pending: std::sync::Mutex<PendingPortChecks>,
 }
 
 impl ClientState {
@@ -238,7 +237,10 @@ impl ClientState {
                 invite_token: profile.invite.clone(),
                 state_dir: state_dir.to_path_buf(),
                 topology_watch: AtomicBool::new(false),
-                port_pending: std::sync::Mutex::new(HashMap::new()),
+                port_pending: std::sync::Mutex::new(PendingPortChecks::new(
+                    std::time::Duration::from_secs(5),
+                    64,
+                )),
             }),
         };
         (state, cmd_rx)
@@ -596,6 +598,9 @@ impl ClientState {
         request_id: u64,
         port: u16,
     ) -> Result<(), String> {
+        let target = to_ip
+            .parse::<Ipv4Addr>()
+            .map_err(|_| "некорректный виртуальный IP участника".to_string())?;
         self.inner
             .commands
             .send(ClientCommand::CheckPort {
@@ -609,22 +614,7 @@ impl ClientState {
             .port_pending
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let now = std::time::Instant::now();
-        pending.retain(|_, (_, issued)| {
-            now.duration_since(*issued) <= std::time::Duration::from_secs(5)
-        });
-        while pending.len() >= 64 {
-            if let Some(oldest) = pending
-                .iter()
-                .min_by_key(|(_, (_, issued))| *issued)
-                .map(|(id, _)| *id)
-            {
-                pending.remove(&oldest);
-            } else {
-                break;
-            }
-        }
-        pending.insert(request_id, (to_ip, now));
+        pending.insert(std::time::Instant::now(), request_id, target);
         Ok(())
     }
 
@@ -634,14 +624,16 @@ impl ClientState {
         request_id: u64,
         listener: PortListenerState,
     ) {
+        let Ok(sender_ip) = from_ip.parse::<Ipv4Addr>() else {
+            return;
+        };
         let accepted = {
             let mut pending = self
                 .inner
                 .port_pending
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            matches!(pending.get(&request_id), Some((target, issued)) if target == &from_ip && issued.elapsed() <= std::time::Duration::from_secs(5))
-                && pending.remove(&request_id).is_some()
+            pending.authorize(std::time::Instant::now(), request_id, sender_ip)
         };
         if !accepted {
             return;

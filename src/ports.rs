@@ -87,6 +87,48 @@ impl PortCheckRegistry {
     }
 }
 
+/// Client-side bounded pending requests: only the expected target may consume
+/// a request, exactly once and not later than its TTL.
+#[derive(Debug)]
+pub struct PendingPortChecks {
+    pending: HashMap<u64, (Ipv4Addr, Instant)>,
+    ttl: Duration,
+    max: usize,
+}
+impl PendingPortChecks {
+    pub fn new(ttl: Duration, max: usize) -> Self {
+        Self {
+            pending: HashMap::new(),
+            ttl,
+            max,
+        }
+    }
+    pub fn insert(&mut self, now: Instant, request_id: u64, target: Ipv4Addr) {
+        self.pending
+            .retain(|_, (_, issued)| now.saturating_duration_since(*issued) <= self.ttl);
+        while self.pending.len() >= self.max {
+            if let Some(oldest) = self
+                .pending
+                .iter()
+                .min_by_key(|(_, (_, issued))| *issued)
+                .map(|(id, _)| *id)
+            {
+                self.pending.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+        self.pending.insert(request_id, (target, now));
+    }
+    pub fn authorize(&mut self, now: Instant, request_id: u64, from_ip: Ipv4Addr) -> bool {
+        matches!(self.pending.get(&request_id), Some((target, issued)) if *target == from_ip && now.saturating_duration_since(*issued) <= self.ttl)
+            && self.pending.remove(&request_id).is_some()
+    }
+    pub fn clear(&mut self) {
+        self.pending.clear();
+    }
+}
+
 /// Pure classification of observed local TCP listeners for one port.
 pub fn classify_listeners(
     port: u16,
@@ -350,5 +392,42 @@ mod tests {
         );
         registry.clear();
         assert!(registry.issue(now, Ipv4Addr::new(10, 66, 0, 4), target, 13));
+    }
+
+    #[test]
+    fn client_pending_rejects_spoof_and_late_reply_without_losing_real_request() {
+        let now = Instant::now();
+        let target = Ipv4Addr::new(10, 66, 0, 2);
+        let spoof = Ipv4Addr::new(10, 66, 0, 3);
+        let mut pending = PendingPortChecks::new(Duration::from_secs(5), 2);
+        pending.insert(now, 100, target);
+        assert!(!pending.authorize(now, 100, spoof));
+        assert!(
+            pending.authorize(now + Duration::from_millis(1500), 100, target),
+            "late-but-in-TTL valid reply still accepted after spoof"
+        );
+        assert!(
+            !pending.authorize(now + Duration::from_millis(1500), 100, target),
+            "one-shot"
+        );
+        pending.insert(now, 101, target);
+        assert!(
+            !pending.authorize(
+                now + Duration::from_secs(5) + Duration::from_millis(1),
+                101,
+                target
+            ),
+            "after TTL rejected"
+        );
+        pending.insert(now, 1, target);
+        pending.insert(now + Duration::from_millis(1), 2, target);
+        pending.insert(now + Duration::from_millis(2), 3, target);
+        assert!(
+            !pending.authorize(now + Duration::from_millis(2), 1, target),
+            "oldest evicted at max bound"
+        );
+        assert!(pending.authorize(now + Duration::from_millis(2), 3, target));
+        pending.clear();
+        assert!(!pending.authorize(now + Duration::from_millis(2), 2, target));
     }
 }
