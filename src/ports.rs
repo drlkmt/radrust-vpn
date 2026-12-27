@@ -2,7 +2,9 @@
 //! Only the requested port is inspected. Process IDs and names never leave
 //! the machine and are not included in the response.
 
+use std::collections::HashMap;
 use std::net::Ipv4Addr;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +23,68 @@ pub enum PortListenerState {
     None,
     /// This platform or API could not be inspected.
     Unknown,
+}
+
+/// Bounded, one-shot authorization table for explicit TCP port checks.
+/// The hub records a request only after dispatching it to a health_v1 target.
+#[derive(Debug)]
+pub struct PortCheckRegistry {
+    pending: HashMap<(u32, u32, u64), Instant>,
+    ttl: Duration,
+    max_total: usize,
+    max_per_requester: usize,
+}
+
+impl PortCheckRegistry {
+    pub fn new(ttl: Duration, max_total: usize, max_per_requester: usize) -> Self {
+        Self {
+            pending: HashMap::new(),
+            ttl,
+            max_total,
+            max_per_requester,
+        }
+    }
+    fn prune(&mut self, now: Instant) {
+        self.pending.retain(|_, expires| *expires > now);
+    }
+    /// Register a dispatched request. Returns false if bounded capacity is exhausted.
+    pub fn issue(
+        &mut self,
+        now: Instant,
+        requester: Ipv4Addr,
+        target: Ipv4Addr,
+        request_id: u64,
+    ) -> bool {
+        self.prune(now);
+        let requester = u32::from(requester);
+        let per = self
+            .pending
+            .keys()
+            .filter(|(from, _, _)| *from == requester)
+            .count();
+        if self.pending.len() >= self.max_total || per >= self.max_per_requester {
+            return false;
+        }
+        self.pending
+            .insert((requester, u32::from(target), request_id), now + self.ttl)
+            .is_none()
+    }
+    /// Consume exactly one unexpired reply authorization for target -> requester.
+    pub fn authorize(
+        &mut self,
+        now: Instant,
+        requester: Ipv4Addr,
+        target: Ipv4Addr,
+        request_id: u64,
+    ) -> bool {
+        self.prune(now);
+        self.pending
+            .remove(&(u32::from(requester), u32::from(target), request_id))
+            .is_some()
+    }
+    pub fn clear(&mut self) {
+        self.pending.clear();
+    }
 }
 
 /// Pure classification of observed local TCP listeners for one port.
@@ -243,5 +307,48 @@ mod tests {
             inspect_tcp_listener(local_port, virtual_ip),
             PortListenerState::LoopbackOnly
         );
+    }
+
+    #[test]
+    fn outstanding_port_registry_is_one_shot_expiring_and_bounded() {
+        let now = Instant::now();
+        let requester = Ipv4Addr::new(10, 66, 0, 1);
+        let target = Ipv4Addr::new(10, 66, 0, 2);
+        let mut registry = PortCheckRegistry::new(Duration::from_secs(5), 3, 2);
+        assert!(registry.issue(now, requester, target, 10));
+        assert!(
+            !registry.authorize(now, target, requester, 10),
+            "roles reversed must not authorize"
+        );
+        assert!(
+            !registry.authorize(now, requester, target, 11),
+            "unknown id must not authorize"
+        );
+        assert!(registry.authorize(now + Duration::from_secs(1), requester, target, 10));
+        assert!(
+            !registry.authorize(now + Duration::from_secs(1), requester, target, 10),
+            "reply is one-shot"
+        );
+        assert!(registry.issue(now, requester, target, 12));
+        assert!(
+            !registry.authorize(now + Duration::from_secs(5), requester, target, 12),
+            "expired authorization"
+        );
+        assert!(registry.issue(now, requester, target, 13));
+        assert!(registry.issue(now, requester, target, 14));
+        assert!(
+            !registry.issue(now, requester, target, 15),
+            "per-requester limit"
+        );
+        assert!(
+            registry.issue(now, Ipv4Addr::new(10, 66, 0, 3), target, 13),
+            "same id from another requester is distinct"
+        );
+        assert!(
+            !registry.issue(now, Ipv4Addr::new(10, 66, 0, 4), target, 13),
+            "global limit"
+        );
+        registry.clear();
+        assert!(registry.issue(now, Ipv4Addr::new(10, 66, 0, 4), target, 13));
     }
 }

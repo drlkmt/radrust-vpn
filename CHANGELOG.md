@@ -2,6 +2,12 @@
 
 Формат основан на Keep a Changelog; версии следуют Semantic Versioning.
 
+## [0.5.3] — 2026-12-27
+
+### Changed / Tests
+
+- **AUD-011:** серверная TTL-таблица outstanding PortCheck вынесена в переносимый `ports::PortCheckRegistry` с явными `issue/authorize/clear`. Добавлен табличный тест: one-shot, неверные роли/ID, истечение5с, лимит2 на requester, глобальный лимит, одинаковый id разных requester, clear. Всего 60 Windows тестов. Живой прогон v0.5.2 подтвердил chunked-снимок и health-панель; снимок сохранён в docs/screenshots/topology-v0.5.2-live.png.
+
 ## [0.5.2] — 2026-12-27
 
 ### Fixed
