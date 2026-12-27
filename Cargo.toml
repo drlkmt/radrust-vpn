@@ -1,6 +1,6 @@
 [package]
 name = "radrust-vpn"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2021"
 description = "Self-hosted encrypted virtual LAN with Windows clients and a cross-platform CLI hub, written in Rust"
 license = "MIT"

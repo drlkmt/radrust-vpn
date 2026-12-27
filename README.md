@@ -17,12 +17,12 @@
 
 ## Скачать готовый релиз
 
-Опубликованные сборки, исходники и контрольные суммы доступны в **[GitHub Releases](https://github.com/drlkmt/radrust-vpn/releases)**. Для обычного пользователя Windows нужен только **`radrust-v0.5.0-windows-x64.exe`** — один самодостаточный файл с уже встроенным Wintun. Для полноценного VPN-трафика запускайте его от имени администратора.
+Опубликованные сборки, исходники и контрольные суммы доступны в **[GitHub Releases](https://github.com/drlkmt/radrust-vpn/releases)**. Для обычного пользователя Windows нужен только **`radrust-v0.5.1-windows-x64.exe`** — один самодостаточный файл с уже встроенным Wintun. Для полноценного VPN-трафика запускайте его от имени администратора.
 
 > [!WARNING]
-> Windows-сборки пока не подписаны Authenticode-сертификатом, поэтому SmartScreen может предупредить о неизвестном издателе. Сверяйте SHA-256 скачанного файла с `SHA256SUMS-v0.5.0.txt` из того же релиза.
+> Windows-сборки пока не подписаны Authenticode-сертификатом, поэтому SmartScreen может предупредить о неизвестном издателе. Сверяйте SHA-256 скачанного файла с `SHA256SUMS-v0.5.1.txt` из того же релиза.
 
-Linux-хаб публикуется как статический ELF64 x86-64 и `.tar.gz`; исходники релиза GitHub добавляет автоматически. История изменений — в [CHANGELOG.md](CHANGELOG.md), заметки конкретной версии — в [docs/releases/v0.5.0.md](docs/releases/v0.5.0.md), процесс выпуска — в [docs/RELEASING.md](docs/RELEASING.md).
+Linux-хаб публикуется как статический ELF64 x86-64 и `.tar.gz`; исходники релиза GitHub добавляет автоматически. История изменений — в [CHANGELOG.md](CHANGELOG.md), заметки конкретной версии — в [docs/releases/v0.5.1.md](docs/releases/v0.5.1.md), процесс выпуска — в [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Оформление и иконка
 
@@ -354,7 +354,7 @@ cargo build --release --bin radrust-hub
 - проверены сохранение списка комнат, повторное подключение сохранённых адресов и удаление комнаты из GUI.
 - **P2P и relay проверены в одном живом прогоне.** В комнате «P2P-Комната» запущены три GUI-клиента: Алексей и Борис с P2P, Вера с принудительно выключенным P2P (`RADRUST_P2P=off`). Оба лога Алексея и Бориса зафиксировали `[p2p] direct link ready` и подтверждённый прямой QUIC-канал; при гонке встречных подключений лишний канал закрывался, наблюдался переход `direct link lost; falling back to relay` с последующим восстановлением P2P. В GUI Алексей видит Бориса с плашкой **P2P**, а Веру — с плашкой **relay**; Вера видит обоих через **relay**. Хаб в это время обслуживает ростер и relay-трафик Веры, но не участвует в прямом канале Алексея и Бориса. Чат на момент того прогона существовал; из текущего продукта он полностью удалён.
 
-Актуальные снимки v0.5.0: [основной экран](docs/screenshots/gui-latency.png), [форма добавления сети](docs/screenshots/gui-add-network.png), [копирование IP](docs/screenshots/gui-copy-ip-animation.png), [меню участника](docs/screenshots/gui-peer-context-menu.png), [диагностика P2P](docs/screenshots/gui-peer-p2p-forwarding.png), [relay и таймаут](docs/screenshots/gui-peer-forwarding-timeout.png). Исторические снимки прежнего оформления остаются в каталоге для датированных отчётов.
+Актуальные снимки v0.5.1: [основной экран](docs/screenshots/gui-latency.png), [форма добавления сети](docs/screenshots/gui-add-network.png), [копирование IP](docs/screenshots/gui-copy-ip-animation.png), [меню участника](docs/screenshots/gui-peer-context-menu.png), [диагностика P2P](docs/screenshots/gui-peer-p2p-forwarding.png), [relay и таймаут](docs/screenshots/gui-peer-forwarding-timeout.png). Исторические снимки прежнего оформления остаются в каталоге для датированных отчётов.
 
 ### Тесты
 
