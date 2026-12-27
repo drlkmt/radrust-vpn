@@ -20,6 +20,7 @@ use crate::diagnostics::{
     EchoRateLimiter,
 };
 use crate::invite::Invite;
+use crate::ports::inspect_tcp_listener;
 use crate::protocol::{
     read_frame, validate_forwarded_packet, validate_incoming_packet, write_frame, ClientControl,
     ServerControl, PROTOCOL_VERSION,
@@ -224,6 +225,7 @@ async fn dial_with_p2p(
         p2p_cert_der,
         roster_refresh: true,
         topology_v1,
+        health_v1: topology_v1,
     };
     write_frame(&mut send, &register).await?;
     Ok(ClientConnection {
@@ -278,6 +280,7 @@ pub async fn probe_open_room(address: &str, display_name: &str) -> Result<Invite
             p2p_cert_der: None,
             roster_refresh: false,
             topology_v1: false,
+            health_v1: false,
         },
     )
     .await?;
@@ -503,6 +506,7 @@ async fn send_topology_report(
     state: &ClientState,
     assigned_ip: Ipv4Addr,
     direct_links: &HashMap<Ipv4Addr, Connection>,
+    p2p_enabled: bool,
     seq: &mut u64,
 ) -> bool {
     let snapshot = state.snapshot().await;
@@ -531,6 +535,27 @@ async fn send_topology_report(
             } else {
                 None
             };
+            let (loss_percent, consecutive_misses) =
+                if latency_ms.is_some() && !peer.probe_outcomes.is_empty() {
+                    let total = peer.probe_outcomes.len();
+                    let missed = peer
+                        .probe_outcomes
+                        .iter()
+                        .filter(|outcome| **outcome == 0)
+                        .count();
+                    let tail = peer
+                        .probe_outcomes
+                        .iter()
+                        .rev()
+                        .take_while(|outcome| **outcome == 0)
+                        .count();
+                    (
+                        Some(((missed * 100 + total / 2) / total) as u8),
+                        Some(tail.min(255) as u8),
+                    )
+                } else {
+                    (None, None)
+                };
             Some(TopologyNeighbor {
                 peer_ip: peer.ip.clone(),
                 connected_at_ms: peer.connected_at_ms,
@@ -538,6 +563,9 @@ async fn send_topology_report(
                 latency_ms,
                 latency_route: latency_ms.and(peer.latency_route),
                 jitter_ms,
+                loss_percent,
+                consecutive_misses,
+                p2p_attempts: Some(peer.p2p_attempts),
             })
         })
         .collect();
@@ -547,6 +575,8 @@ async fn send_topology_report(
         &ClientControl::TopologyReport {
             seq: *seq,
             neighbors,
+            p2p_enabled: Some(p2p_enabled),
+            wintun_ready: Some(snapshot.tun.ready),
         },
     )
     .await
@@ -965,27 +995,36 @@ async fn run_session(
             })
         }
     };
-    let (assigned_text, prefix_len, mtu, hub_name, topology_negotiated) = match first {
-        ServerControl::RegisterOk {
-            assigned_ip,
-            prefix_len,
-            mtu,
-            hub_name,
-            topology_v1,
-            ..
-        } => (assigned_ip, prefix_len, mtu, hub_name, topology_v1),
-        ServerControl::RegisterError { code, message } => {
-            return Err(anyhow!(
+    let (assigned_text, prefix_len, mtu, hub_name, topology_negotiated, health_negotiated) =
+        match first {
+            ServerControl::RegisterOk {
+                assigned_ip,
+                prefix_len,
+                mtu,
+                hub_name,
+                topology_v1,
+                health_v1,
+                ..
+            } => (
+                assigned_ip,
+                prefix_len,
+                mtu,
+                hub_name,
+                topology_v1,
+                health_v1,
+            ),
+            ServerControl::RegisterError { code, message } => {
+                return Err(anyhow!(
                 "hub rejected registration [{code}]: {message}. Проверьте инвайт и его срок действия."
             ));
-        }
-        _ => {
-            return Ok(SessionExit::Disconnected {
-                reason: "hub sent an unexpected first control frame".into(),
-                was_connected: false,
-            })
-        }
-    };
+            }
+            _ => {
+                return Ok(SessionExit::Disconnected {
+                    reason: "hub sent an unexpected first control frame".into(),
+                    was_connected: false,
+                })
+            }
+        };
     let assigned_ip: Ipv4Addr = assigned_text.parse().with_context(|| {
         format!("hub returned an invalid virtual IPv4 address: {assigned_text}")
     })?;
@@ -1050,6 +1089,7 @@ async fn run_session(
         .mark_connected(&assigned_text, prefix_len, mtu, &hub_name, tun_ready)
         .await;
     state.set_topology_supported(topology_negotiated).await;
+    state.set_health_supported(health_negotiated).await;
     state.set_topology(None).await;
     if tun_ready {
         eprintln!(
@@ -1226,6 +1266,7 @@ async fn run_session(
                                         state,
                                         assigned_ip,
                                         &direct_links,
+                                        p2p_enabled,
                                         &mut topology_seq,
                                     )
                                     .await;
@@ -1237,6 +1278,17 @@ async fn run_session(
                         ServerControl::TopologySnapshot { snapshot } => {
                             if topology_negotiated && state.topology_watch_requested() {
                                 state.set_topology(Some(snapshot)).await;
+                            }
+                        }
+                        ServerControl::PortCheckRequest { from_ip, request_id, port } => {
+                            if health_negotiated && port != 0 {
+                                let listener = inspect_tcp_listener(port, assigned_ip);
+                                let _ = write_frame(&mut send, &ClientControl::PortCheckReply { to_ip: from_ip, request_id, listener }).await;
+                            }
+                        }
+                        ServerControl::PortCheckReply { from_ip, request_id, listener } => {
+                            if health_negotiated {
+                                state.record_port_check_result(from_ip, request_id, listener).await;
                             }
                         }
                         ServerControl::RegisterOk { .. } | ServerControl::RegisterError { .. } => {}
@@ -1310,7 +1362,7 @@ async fn run_session(
                             direct_readers.insert(peer_ip, reader);
                             state.set_peer_mode(&peer_ip.to_string(), "direct").await;
                             if topology_reporting {
-                                let _ = send_topology_report(&mut send, state, assigned_ip, &direct_links, &mut topology_seq).await;
+                                let _ = send_topology_report(&mut send, state, assigned_ip, &direct_links, p2p_enabled, &mut topology_seq).await;
                             }
                             if prefer_new {
                                 if let Some(task) = dial_tasks.remove(&peer_ip) {
@@ -1377,7 +1429,7 @@ async fn run_session(
                             }
                             state.set_peer_mode(&peer_ip.to_string(), "relay").await;
                             if topology_reporting {
-                                let _ = send_topology_report(&mut send, state, assigned_ip, &direct_links, &mut topology_seq).await;
+                                let _ = send_topology_report(&mut send, state, assigned_ip, &direct_links, p2p_enabled, &mut topology_seq).await;
                             }
                             state.clear_peer_p2p_retry(&peer_ip.to_string()).await;
                             eprintln!("[p2p] direct link with {peer_ip} lost; falling back to relay");
@@ -1466,10 +1518,18 @@ async fn run_session(
             }
             _ = probe_tick.tick() => {
                 let now = Instant::now();
+                let missed: Vec<Ipv4Addr> = probe_pending
+                    .iter()
+                    .filter(|(_, probe)| probe.purpose == ProbePurpose::Background && now.saturating_duration_since(probe.sent_at) >= Duration::from_secs(4))
+                    .map(|(_, probe)| probe.peer)
+                    .collect();
                 probe_pending.retain(|_, probe| {
                     matches!(probe.purpose, ProbePurpose::Diagnostic(_))
                         || now.saturating_duration_since(probe.sent_at) < Duration::from_secs(4)
                 });
+                for ip in missed {
+                    state.record_peer_probe_miss(&ip.to_string()).await;
+                }
                 let stale: Vec<Ipv4Addr> = probe_last_reply
                     .iter()
                     .filter(|(_, last)| now.duration_since(**last) > Duration::from_secs(5))
@@ -1657,7 +1717,7 @@ async fn run_session(
             }
             _ = topology_tick.tick() => {
                 if topology_reporting
-                    && !send_topology_report(&mut send, state, assigned_ip, &direct_links, &mut topology_seq).await
+                    && !send_topology_report(&mut send, state, assigned_ip, &direct_links, p2p_enabled, &mut topology_seq).await
                 {
                     break SessionExit::Disconnected {
                         reason: "topology report control write failed".into(),
@@ -1679,6 +1739,11 @@ async fn run_session(
                             if !enabled {
                                 topology_reporting = false;
                             }
+                        }
+                    }
+                    Some(ClientCommand::CheckPort { to_ip, request_id, port }) => {
+                        if health_negotiated && port != 0 && write_frame(&mut send, &ClientControl::PortCheckRequest { to_ip, request_id, port }).await.is_err() {
+                            break SessionExit::Disconnected { reason: "port check control write failed".into(), was_connected: true };
                         }
                     }
                     Some(ClientCommand::RetryP2p) => {
@@ -1815,6 +1880,7 @@ async fn engine_loop(
                     .await;
                 state.set_topology(None).await;
                 state.set_topology_supported(false).await;
+                state.set_health_supported(false).await;
                 if was_connected {
                     backoff_secs = 1;
                 }
@@ -1829,7 +1895,8 @@ async fn engine_loop(
                             Some(ClientCommand::RetryPeerP2p(_))
                             | Some(ClientCommand::RunDiagnostic { .. })
                             | Some(ClientCommand::DismissDiagnostic { .. })
-                            | Some(ClientCommand::WatchTopology(_)) => {}
+                            | Some(ClientCommand::WatchTopology(_))
+                            | Some(ClientCommand::CheckPort { .. }) => {}
                         }
                     }
                 }

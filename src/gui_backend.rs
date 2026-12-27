@@ -98,6 +98,13 @@ pub enum BackendCmd {
         id: String,
         enabled: bool,
     },
+    /// Ask one health_v1 participant to inspect a single local TCP port.
+    CheckPort {
+        id: String,
+        peer_ip: String,
+        port: u16,
+        request_id: u64,
+    },
     Forget {
         id: String,
     },
@@ -550,6 +557,20 @@ impl Backend {
                 active
                     .client
                     .watch_topology(enabled)
+                    .map_err(anyhow::Error::msg)
+            }
+            BackendCmd::CheckPort {
+                id,
+                peer_ip,
+                port,
+                request_id,
+            } => {
+                let Some(active) = self.active.get(&id) else {
+                    bail!("Эта комната сейчас не подключена");
+                };
+                active
+                    .client
+                    .request_port_check(peer_ip, request_id, port)
                     .map_err(anyhow::Error::msg)
             }
             BackendCmd::Forget { id } => self.forget(&id).await,

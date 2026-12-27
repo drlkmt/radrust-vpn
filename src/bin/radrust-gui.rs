@@ -20,6 +20,11 @@ use eframe::egui::{
 use radrust::client::{normalize_room_address, DEFAULT_HUB_PORT};
 use radrust::diagnostics::{DiagnosticKind, DiagnosticPhase, DiagnosticRoute, PeerDiagnostic};
 use radrust::gui_backend::{BackendCmd, GuiBackend, GuiModel, SavedNetwork};
+use radrust::health::{
+    evaluate_health, evaluate_port, listener_label, port_positive, Finding, HealthFilter,
+    HealthSeverity, LocalDiagnostic, TcpProbeOutcome,
+};
+use radrust::ports::PortListenerState;
 use radrust::state::{Counters, PeerView, Snapshot};
 use radrust::topology::{
     jitter_from_history, radial_layout, TopologyEdge, TopologyEdgeSample, TopologyEdgeState,
@@ -141,6 +146,7 @@ struct PeerRow<'a> {
     p2p_attempts: u32,
     p2p_next_retry_at_ms: Option<u64>,
     diagnostic: Option<&'a PeerDiagnostic>,
+    probe_outcomes: &'a [u8],
 }
 
 fn with_alpha(color: Color32, alpha: f32) -> Color32 {
@@ -1303,6 +1309,7 @@ impl RadRustApp {
                         p2p_attempts: 0,
                         p2p_next_retry_at_ms: None,
                         diagnostic: None,
+                        probe_outcomes: &[],
                     },
                 );
             }
@@ -1330,6 +1337,7 @@ impl RadRustApp {
                         p2p_attempts: peer.p2p_attempts,
                         p2p_next_retry_at_ms: peer.p2p_next_retry_at_ms,
                         diagnostic: peer.diagnostic.as_ref(),
+                        probe_outcomes: &peer.probe_outcomes,
                     },
                 );
                 if let Some(diagnostic) = peer.diagnostic.as_ref() {
@@ -1462,6 +1470,7 @@ impl RadRustApp {
             p2p_attempts,
             p2p_next_retry_at_ms,
             diagnostic,
+            probe_outcomes,
         } = row;
         let (row_rect, _) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), PEER_ROW_H), Sense::hover());
@@ -1575,6 +1584,28 @@ impl RadRustApp {
                 if !is_self {
                     ui.add_space(2.0);
                     paint_route_badge(ui, mode, p2p_attempts, p2p_next_retry_at_ms);
+                    let mut verified_issue: Option<(Color32, String, String)> = None;
+                    if let Some(diag) = diagnostic {
+                        let title = match (diag.kind, diag.phase) {
+                            (DiagnosticKind::Ping, DiagnosticPhase::Failed) => Some((DANGER, "Ping не отвечает".to_string(), format!("Активный Ping: получено {} из {} RTT-ответов. Участник может быть онлайн, но не отвечать на прикладные запросы.", diag.received, diag.planned))),
+                            (DiagnosticKind::Ping, DiagnosticPhase::Partial) => Some((WARNING, "Ping отвечает не всегда".to_string(), format!("Активный Ping: получено {} из {}, потери {}%. Возможны потери пакетов/перегрузка.", diag.received, diag.planned, diag.loss_percent.unwrap_or(0)))),
+                            (DiagnosticKind::Forwarding, DiagnosticPhase::Failed) => Some((DANGER, "Пересылка пакетов не проходит".to_string(), format!("Синтетические IPv4-эхи RadRust: {} из {}. Это контроль data-plane; обычные TCP/UDP могут работать. Нажмите строку/откройте топологию для причин.", diag.received, diag.planned))),
+                            (DiagnosticKind::Forwarding, DiagnosticPhase::Partial) => Some((WARNING, "Потери при пересылке пакетов".to_string(), format!("Синтетические IPv4-эхи RadRust: {} из {}, потери {}%.", diag.received, diag.planned, diag.loss_percent.unwrap_or(0)))),
+                            _ => None,
+                        };
+                        if let Some((color, title, detail)) = title { verified_issue = Some((color, title, detail)); }
+                    }
+                    if verified_issue.is_none() && probe_outcomes.len() >= 4 {
+                        let total = probe_outcomes.len();
+                        let missed = probe_outcomes.iter().filter(|outcome| **outcome == 0).count();
+                        let tail = probe_outcomes.iter().rev().take_while(|outcome| **outcome == 0).count();
+                        let loss = (missed * 100 + total / 2) / total;
+                        if tail >= 3 { verified_issue = Some((DANGER, "RTT не отвечает".to_string(), format!("{tail} фоновых RTT-проб подряд без ответа при свежем присутствии в комнате. Возможны перегрузка, firewall/антивирус или обрыв пути."))); }
+                        else if loss >= 10 { verified_issue = Some((WARNING, "Потери фоновых RTT-проб".to_string(), format!("Не вернулось {missed} из {total} последних проб ({loss}%). Возможны потери пакетов/нестабильный канал."))); }
+                    }
+                    if let Some((color, title, detail)) = verified_issue {
+                        ui.label(label_semi("!", 10.5, color)).on_hover_text(format!("{title}\n{detail}\nПодробности и рекомендации — в топологии сети."));
+                    }
                 }
             },
         );

@@ -37,13 +37,14 @@ RadRust VPN — самостоятельная self-hosted альтернати�
 | Хаб | `src/server.rs`, `src/bin/radrust-hub.rs`, `deploy/` | Регистрация, выделение IP, relay, refresh ростера, systemd |
 | TLS/QUIC | `src/tls.rs` | Сертификат хаба, TOFU, pinning, параметры QUIC |
 | Диагностика участника | `src/diagnostics.rs` | RTT-пробы, синтетическое IPv4-эхо RadRust data plane, статистика, rate limit |
+| Здоровье и порты | `src/health.rs`, `src/ports.rs` | Пассивные правила проблем, активные findings, TCP listener detector и матрица порта |
 | Топология комнаты | `src/topology.rs`, `src/bin/radrust_gui/topology_view.rs` | Opt-in самоотчёты, агрегатор P2P/relay-состояний, RTT/jitter, радиальный граф и анимации |
 | Windows-клиент | `src/client.rs`, `src/gui_backend.rs`, `src/state.rs` | Подключение, P2P hole punching, backoff, RTT, несколько комнат |
 | Сетевой адаптер | `src/tun.rs`, `src/wintun_embedded.rs` | Wintun, IP/маршрут, кэш DLL, SHA-256 и DACL |
 | GUI | `src/bin/radrust-gui.rs`, `src/bin/radrust_gui/theme.rs`, `theme_tests.rs`, `radrust_gui/topology_view.rs` | egui-экран, комнаты, сдержанная обратная связь, семантическая палитра и тесты контраста |
 | CLI/веб | `src/main.rs`, `src/web.rs`, `web/` | Консольный клиент, loopback API с токеном, legacy-дашборд |
 | Инвайты/хранение | `src/invite.rs`, `src/storage.rs`, `src/util.rs` | Токены, атомарная запись, права файлов, hex |
-| Тесты | `tests/hub_integration.rs`, `#[cfg(test)]` в модулях | 5 QUIC-интеграционных и 39 unit-тестов на Windows (включая 2 теста дизайн-системы и 9 тестов топологии/протокола); 22 переносимых unit-теста в Linux/WSL |
+| Тесты | `tests/hub_integration.rs`, `#[cfg(test)]` в модулях | 5 QUIC-интеграционных и 49 unit-тестов на Windows (включая 2 теста дизайн-системы, 9 тестов топологии/протокола и 10 тестов здоровья/listener); 31 переносимых unit-теста в Linux/WSL |
 | E2E | `scripts/e2e.ps1` | Реальные процессы CLI-хаба/двух клиентов, ростер, HTTP/токен, статус |
 | История | `docs/RADMIN-REVERSE.md`, `docs/COMPATIBILITY.md`, `docs/VERIFICATION-*.md` | Что и как уже проверялось; сверяйте даты и исторические оговорки |
 
@@ -63,13 +64,13 @@ RadRust VPN — самостоятельная self-hosted альтернати�
 ```powershell
 .\scripts\dev.cmd doctor       # проверить инструменты и целостность Wintun
 .\scripts\dev.cmd verify       # rustfmt-check + clippy -D warnings + nextest
-.\scripts\dev.cmd test         # быстрые 44 теста через cargo-nextest
+.\scripts\dev.cmd test         # быстрые 54 теста через cargo-nextest
 .\scripts\dev.cmd test-cargo   # канонический cargo test --workspace --all-targets --locked
 .\scripts\dev.cmd release      # собрать target\release, не трогая bin/dist
 .\scripts\dev.cmd e2e          # реальный legacy CLI end-to-end
 .\scripts\dev.cmd audit        # RustSec-аудит Cargo.lock (см. ниже)
 .\scripts\dev.cmd coverage     # покрытие переносимого ядра в WSL
-.\scripts\dev.cmd linux verify # fmt+clippy+22 unit-теста в Ubuntu WSL
+.\scripts\dev.cmd linux verify # fmt+clippy+31 unit-теста в Ubuntu WSL
 ```
 
 Если политика запуска PowerShell мешает, `dev.cmd` сам вызывает дочерний Windows PowerShell с `-ExecutionPolicy Bypass`; глобальная политика не меняется. Прямые `cargo` команды тоже работают после обновления PATH; Cargo-алиасы: `cargo check-all`, `cargo nt`, `cargo lint`, `cargo fmt-check`. Cargo config направляет TMP/TEMP сборки в `.dev-tmp` внутри проекта — это важно для `ring`/GCC в ограниченных Windows-сессиях.

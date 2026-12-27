@@ -33,6 +33,13 @@ pub struct TopologyNeighbor {
     pub latency_route: Option<TopologyRoute>,
     #[serde(default)]
     pub jitter_ms: Option<u32>,
+    /// Percentage of timed-out background RTT probes in the recent window.
+    #[serde(default)]
+    pub loss_percent: Option<u8>,
+    #[serde(default)]
+    pub consecutive_misses: Option<u8>,
+    #[serde(default)]
+    pub p2p_attempts: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -57,6 +64,10 @@ pub struct TopologyNode {
     pub telemetry: bool,
     #[serde(default)]
     pub report_age_ms: Option<u64>,
+    #[serde(default)]
+    pub p2p_enabled: Option<bool>,
+    #[serde(default)]
+    pub wintun_ready: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -94,6 +105,12 @@ pub struct TopologyEdgeSample {
     #[serde(default)]
     pub jitter_ms: Option<u32>,
     pub report_age_ms: u64,
+    #[serde(default)]
+    pub loss_percent: Option<u8>,
+    #[serde(default)]
+    pub consecutive_misses: Option<u8>,
+    #[serde(default)]
+    pub p2p_attempts: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -217,12 +234,17 @@ struct StoredReport {
     seq: u64,
     received_at: Instant,
     neighbors: HashMap<Ipv4Addr, StoredNeighbor>,
+    p2p_enabled: Option<bool>,
+    wintun_ready: Option<bool>,
 }
 #[derive(Debug, Clone)]
 struct StoredNeighbor {
     route: TopologyRoute,
     latency_ms: Option<u32>,
     jitter_ms: Option<u32>,
+    loss_percent: Option<u8>,
+    consecutive_misses: Option<u8>,
+    p2p_attempts: Option<u32>,
 }
 
 #[derive(Debug, Default)]
@@ -258,6 +280,21 @@ impl TopologyAggregator {
         neighbors: &[TopologyNeighbor],
         roster: &[TopologyRosterEntry],
         received_at: Instant,
+    ) -> bool {
+        self.accept_report_with_health(sender, seq, neighbors, roster, received_at, None, None)
+    }
+
+    /// Validate and store a report including optional v0.4 client health metadata.
+    #[allow(clippy::too_many_arguments)]
+    pub fn accept_report_with_health(
+        &mut self,
+        sender: Ipv4Addr,
+        seq: u64,
+        neighbors: &[TopologyNeighbor],
+        roster: &[TopologyRosterEntry],
+        received_at: Instant,
+        p2p_enabled: Option<bool>,
+        wintun_ready: Option<bool>,
     ) -> bool {
         if roster.iter().all(|entry| entry.ip != sender) {
             return false;
@@ -300,6 +337,12 @@ impl TopologyAggregator {
                     route: row.route,
                     latency_ms,
                     jitter_ms,
+                    loss_percent: row
+                        .latency_ms
+                        .and(row.loss_percent)
+                        .filter(|value| *value <= 100),
+                    consecutive_misses: row.latency_ms.and(row.consecutive_misses),
+                    p2p_attempts: row.p2p_attempts.filter(|value| *value <= 1_000_000),
                 },
             );
         }
@@ -309,6 +352,8 @@ impl TopologyAggregator {
                 seq,
                 received_at,
                 neighbors: clean,
+                p2p_enabled,
+                wintun_ready,
             },
         );
         true
@@ -334,6 +379,14 @@ impl TopologyAggregator {
                     .reports
                     .get(&entry.ip)
                     .map(|report| elapsed_ms(report.received_at, now)),
+                p2p_enabled: self
+                    .reports
+                    .get(&entry.ip)
+                    .and_then(|report| report.p2p_enabled),
+                wintun_ready: self
+                    .reports
+                    .get(&entry.ip)
+                    .and_then(|report| report.wintun_ready),
             })
             .collect();
         let sample = |from: Ipv4Addr, to: Ipv4Addr| -> Option<TopologyEdgeSample> {
@@ -347,6 +400,9 @@ impl TopologyAggregator {
                 latency_ms: neighbor.latency_ms,
                 jitter_ms: neighbor.jitter_ms,
                 report_age_ms: elapsed_ms(report.received_at, now),
+                loss_percent: neighbor.loss_percent,
+                consecutive_misses: neighbor.consecutive_misses,
+                p2p_attempts: neighbor.p2p_attempts,
             })
         };
         let mut edges = Vec::new();
@@ -481,6 +537,9 @@ mod tests {
             latency_ms: latency.map(|v| v.0),
             latency_route: latency.and_then(|v| v.1),
             jitter_ms: latency.and_then(|v| v.2),
+            loss_percent: None,
+            consecutive_misses: None,
+            p2p_attempts: None,
         }
     }
     fn only_pair(
@@ -650,6 +709,9 @@ mod tests {
                 latency_ms: None,
                 latency_route: None,
                 jitter_ms: None,
+                loss_percent: None,
+                consecutive_misses: None,
+                p2p_attempts: None,
             },
         ];
         assert!(agg.accept_report(ip(1), 10, &rows, &r, t));

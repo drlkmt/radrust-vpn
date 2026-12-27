@@ -91,11 +91,11 @@
 | Проверка | Результат |
 |---|---|
 | `scripts\dev.cmd doctor` | все обязательные инструменты найдены; SHA-256 `bin/wintun.dll` совпал с закреплённым |
-| `scripts\dev.cmd verify` на Windows | **успешно**: rustfmt-check, clippy `-D warnings` для всех целей, nextest **44/44** (39 unit + 5 integration, 6 бинарников); сюда входят 8 тестов действий участника/диагностики, 2 теста дизайн-системы и 9 тестов топологии/протокола |
-| Классический `cargo test --workspace --all-targets --no-fail-fast` | **успешно**: 37 + 2 + 5 = **44 теста** (lib, theme_tests GUI, 5 integration) |
+| `scripts\dev.cmd verify` на Windows | **успешно**: rustfmt-check, clippy `-D warnings` для всех целей, nextest **54/54** (49 unit + 5 integration, 6 бинарников); сюда входят 8 тестов действий участника/диагностики, 2 теста дизайн-системы, 9 тестов топологии/протокола и 10 тестов здоровья/listener |
+| Классический `cargo test --workspace --all-targets --no-fail-fast` | **успешно**: 47 + 2 + 5 = **54 теста** (lib, theme_tests GUI, 5 integration) |
 | `scripts\dev.cmd e2e` | **успешно**: debug CLI-хаб + два клиента, ростер, HTTP/токен, штатное отключение |
 | `scripts\dev.cmd release` | **успешно** для всех трёх Windows EXE в `target\release`, включая LTO и встраивание иконки; `bin/`/`dist/` не тронуты |
-| `scripts\dev.cmd linux verify` в WSL | **успешно**: fmt-check, clippy `-D warnings` переносимых целей, **22/22** Linux unit-тестов (диагностика, агрегатор/валидация/раскладка топологии, negotiated capability) |
+| `scripts\dev.cmd linux verify` в WSL | **успешно**: fmt-check, clippy `-D warnings` переносимых целей, **31/31** Linux unit-тестов (диагностика, агрегатор/валидация/раскладка топологии, negotiated capability) |
 | `scripts\dev.cmd coverage` в WSL | **успешно**: 13 тестов; **55.91% строк** переносимого ядра: diagnostics.rs **97.46%**, protocol 91.93%, util 90.32%, invite 73.40%; server/storage/tls 0% без Windows integration-теста. Прирост дал новый переносимый модуль диагностики |
 | `scripts\dev.cmd linux build-static` в WSL | **успешно**: собран `target-wsl/x86_64-unknown-linux-musl/release/radrust-hub`; `file` = ELF64 static-pie linked stripped, `ldd` = statically linked, SHA-256 `d31ef20a…5a845ba`; поставленный `bin/` не заменялся |
 | `scripts\dev.cmd audit` | **найдено**: 1 vulnerability и 1 unmaintained warning; разбор ниже |
