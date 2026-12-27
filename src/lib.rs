@@ -6,6 +6,7 @@ pub mod protocol;
 pub mod server;
 pub mod storage;
 pub mod tls;
+pub mod topology;
 pub mod util;
 
 // Windows desktop client: Wintun, native egui GUI, local web dashboard and

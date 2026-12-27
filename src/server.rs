@@ -1,8 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use quinn::{Connection, Endpoint, SendStream, VarInt};
@@ -17,6 +17,7 @@ use crate::protocol::{
     ServerControl, DEFAULT_MTU, MAX_NAME_CHARS, PROTOCOL_VERSION,
 };
 use crate::tls::{self, TlsIdentity};
+use crate::topology::{TopologyAggregator, TopologyNeighbor, TopologyRosterEntry};
 use crate::util::{hex_decode, hex_encode, now_ms, sanitize_name};
 
 const REGISTER_TIMEOUT: Duration = Duration::from_secs(12);
@@ -112,6 +113,8 @@ struct PeerRecord {
     /// New clients understand periodic idempotent PeerList updates; old
     /// protocol-v2 clients do not receive them.
     roster_refresh: bool,
+    topology_v1: bool,
+    topology_watch: bool,
     conn: Connection,
     tx: Sender<ServerControl>,
 }
@@ -121,6 +124,16 @@ struct HubShared {
     peers: Mutex<HashMap<u32, PeerRecord>>,
     next_session: AtomicU64,
     pending_handshakes: AtomicU64,
+    topology: Mutex<TopologyHubState>,
+}
+
+#[derive(Default)]
+struct TopologyHubState {
+    aggregator: TopologyAggregator,
+    /// Session IDs currently viewing the graph in this room.
+    watchers: HashSet<u64>,
+    dirty: bool,
+    revision: u64,
 }
 
 /// A bound hub endpoint and its accept loop. Drop or call `shutdown` to close.
@@ -129,6 +142,7 @@ pub struct HubRuntime {
     pub local_addr: SocketAddr,
     task: JoinHandle<()>,
     refresh_task: JoinHandle<()>,
+    topology_task: JoinHandle<()>,
     shared: Arc<HubShared>,
 }
 
@@ -149,6 +163,8 @@ impl HubRuntime {
         let _ = self.task.await;
         self.refresh_task.abort();
         let _ = self.refresh_task.await;
+        self.topology_task.abort();
+        let _ = self.topology_task.await;
     }
 }
 
@@ -171,6 +187,7 @@ pub async fn bind_hub(config: HubConfig, listen: SocketAddr) -> Result<HubRuntim
         peers: Mutex::new(HashMap::new()),
         next_session: AtomicU64::new(1),
         pending_handshakes: AtomicU64::new(0),
+        topology: Mutex::new(TopologyHubState::default()),
     });
     let accept_shared = shared.clone();
     let accept_endpoint = endpoint.clone();
@@ -206,11 +223,22 @@ pub async fn bind_hub(config: HubConfig, listen: SocketAddr) -> Result<HubRuntim
             refresh_roster(&refresh_shared);
         }
     });
+    let topology_shared = shared.clone();
+    let topology_task = tokio::spawn(async move {
+        let mut ticker = interval(Duration::from_millis(250));
+        ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        ticker.tick().await;
+        loop {
+            ticker.tick().await;
+            publish_topology(&topology_shared, false);
+        }
+    });
     Ok(HubRuntime {
         endpoint,
         local_addr,
         task,
         refresh_task,
+        topology_task,
         shared,
     })
 }
@@ -236,6 +264,7 @@ async fn handle_connection(shared: Arc<HubShared>, incoming: quinn::Incoming) ->
         p2p_pubkey,
         p2p_cert_der,
         roster_refresh,
+        topology_v1,
     } = first
     else {
         reject(
@@ -317,6 +346,7 @@ async fn handle_connection(shared: Arc<HubShared>, incoming: quinn::Incoming) ->
                 server_time_ms: connected_at_ms,
                 network_id: Some(hex_encode(&shared.config.network_id)),
                 subnet_base: Some(shared.config.subnet_base.to_string()),
+                topology_v1: true,
             });
             let mut list: Vec<PeerInfo> = peers.values().map(|p| p.info.clone()).collect();
             list.push(info.clone());
@@ -328,6 +358,8 @@ async fn handle_connection(shared: Arc<HubShared>, incoming: quinn::Incoming) ->
                     info: info.clone(),
                     session_id,
                     roster_refresh,
+                    topology_v1,
+                    topology_watch: false,
                     conn: conn.clone(),
                     tx,
                 },
@@ -351,6 +383,25 @@ async fn handle_connection(shared: Arc<HubShared>, incoming: quinn::Incoming) ->
     );
     eprintln!("[hub] + {name} ({assigned_ip}) from {remote}");
     tokio::spawn(peer_writer(send, rx, conn.clone()));
+    let topology_active = {
+        let mut topology = shared.topology.lock().unwrap_or_else(|e| e.into_inner());
+        let active = !topology.watchers.is_empty();
+        if active {
+            topology.dirty = true;
+        }
+        active
+    };
+    if topology_v1 && topology_active {
+        let tx = shared.peers.lock().ok().and_then(|peers| {
+            peers
+                .get(&u32::from(assigned_ip))
+                .filter(|p| p.session_id == session_id)
+                .map(|p| p.tx.clone())
+        });
+        if let Some(tx) = tx {
+            let _ = tx.try_send(ServerControl::TopologyWatch { enabled: true });
+        }
+    }
 
     let datagram_task = {
         let shared = shared.clone();
@@ -358,7 +409,9 @@ async fn handle_connection(shared: Arc<HubShared>, incoming: quinn::Incoming) ->
         tokio::spawn(async move { datagram_loop(shared, conn, assigned_ip).await })
     };
 
-    // Remaining reliable client frames are P2P latency probes/replies.
+    let mut topology_bucket = ReportBucket::new();
+    // Remaining reliable client frames are P2P latency probes/replies or
+    // optional ephemeral topology telemetry from capable clients.
     // Datagrams are handled independently on the same QUIC connection.
     loop {
         match read_frame::<_, ClientControl>(&mut recv).await {
@@ -392,6 +445,16 @@ async fn handle_connection(shared: Arc<HubShared>, incoming: quinn::Incoming) ->
                     }
                 }
             }
+            Ok(ClientControl::TopologyWatch { enabled }) => {
+                if topology_v1 {
+                    handle_topology_watch(&shared, assigned_ip, session_id, enabled);
+                }
+            }
+            Ok(ClientControl::TopologyReport { seq, neighbors }) => {
+                if topology_v1 && topology_bucket.allow(Instant::now()) {
+                    handle_topology_report(&shared, assigned_ip, seq, &neighbors);
+                }
+            }
             Ok(ClientControl::Register { .. }) => break,
             Err(_) => break,
         }
@@ -413,6 +476,10 @@ async fn handle_connection(shared: Arc<HubShared>, incoming: quinn::Incoming) ->
     };
     if let Some(record) = removed {
         eprintln!("[hub] - {} ({assigned_ip})", record.info.name);
+        let watch_changed = handle_topology_leave(&shared, assigned_ip, session_id, &record);
+        if let Some(enabled) = watch_changed {
+            notify_topology_capable(&shared, enabled);
+        }
         broadcast(
             &shared,
             ServerControl::PeerLeft {
@@ -535,6 +602,205 @@ fn broadcast(shared: &Arc<HubShared>, event: ServerControl) {
         .lock()
         .map(|peers| peers.values().map(|p| p.tx.clone()).collect())
         .unwrap_or_default();
+    for tx in targets {
+        let _ = tx.try_send(event.clone());
+    }
+}
+
+/// Bounded burst limiter for topology reports on one authenticated connection.
+struct ReportBucket {
+    tokens: f64,
+    last: Instant,
+}
+
+impl ReportBucket {
+    fn new() -> Self {
+        Self {
+            tokens: 8.0,
+            last: Instant::now(),
+        }
+    }
+
+    fn allow(&mut self, now: Instant) -> bool {
+        let elapsed = now.saturating_duration_since(self.last).as_secs_f64();
+        self.last = now;
+        self.tokens = (self.tokens + elapsed * 8.0).min(8.0);
+        if self.tokens >= 1.0 {
+            self.tokens -= 1.0;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+fn topology_roster(shared: &Arc<HubShared>) -> Vec<TopologyRosterEntry> {
+    let Ok(peers) = shared.peers.lock() else {
+        return Vec::new();
+    };
+    peers
+        .values()
+        .filter_map(|peer| {
+            Some(TopologyRosterEntry {
+                ip: peer.info.ip.parse::<Ipv4Addr>().ok()?,
+                name: peer.info.name.clone(),
+                connected_at_ms: peer.info.connected_at_ms,
+                telemetry: peer.topology_v1,
+            })
+        })
+        .collect()
+}
+
+fn notify_topology_capable(shared: &Arc<HubShared>, enabled: bool) {
+    let targets: Vec<Sender<ServerControl>> = shared
+        .peers
+        .lock()
+        .map(|peers| {
+            peers
+                .values()
+                .filter(|peer| peer.topology_v1)
+                .map(|peer| peer.tx.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    for tx in targets {
+        let _ = tx.try_send(ServerControl::TopologyWatch { enabled });
+    }
+}
+
+fn handle_topology_watch(
+    shared: &Arc<HubShared>,
+    assigned_ip: Ipv4Addr,
+    session_id: u64,
+    enabled: bool,
+) {
+    let change = {
+        let mut topology = shared.topology.lock().unwrap_or_else(|e| e.into_inner());
+        if enabled {
+            let was_idle = topology.watchers.is_empty();
+            topology.watchers.insert(session_id);
+            if was_idle {
+                topology.aggregator.clear();
+                topology.dirty = true;
+            }
+            was_idle.then_some(true)
+        } else {
+            let removed = topology.watchers.remove(&session_id);
+            if removed && topology.watchers.is_empty() {
+                topology.aggregator.clear();
+                topology.dirty = false;
+                Some(false)
+            } else {
+                None
+            }
+        }
+    };
+    if let Ok(mut peers) = shared.peers.lock() {
+        if let Some(peer) = peers.get_mut(&u32::from(assigned_ip)) {
+            if peer.session_id == session_id {
+                peer.topology_watch = enabled;
+            }
+        }
+    }
+    if let Some(enabled) = change {
+        notify_topology_capable(shared, enabled);
+    }
+}
+
+fn handle_topology_report(
+    shared: &Arc<HubShared>,
+    assigned_ip: Ipv4Addr,
+    seq: u64,
+    neighbors: &[TopologyNeighbor],
+) {
+    let watched = shared
+        .topology
+        .lock()
+        .map(|topology| !topology.watchers.is_empty())
+        .unwrap_or(false);
+    if !watched {
+        return;
+    }
+    let roster = topology_roster(shared);
+    let mut topology = shared.topology.lock().unwrap_or_else(|e| e.into_inner());
+    if topology.watchers.is_empty() {
+        return;
+    }
+    if topology
+        .aggregator
+        .accept_report(assigned_ip, seq, neighbors, &roster, Instant::now())
+    {
+        topology.dirty = true;
+    }
+}
+
+fn handle_topology_leave(
+    shared: &Arc<HubShared>,
+    assigned_ip: Ipv4Addr,
+    session_id: u64,
+    record: &PeerRecord,
+) -> Option<bool> {
+    let mut topology = shared.topology.lock().unwrap_or_else(|e| e.into_inner());
+    topology.aggregator.remove_peer(assigned_ip);
+    let was_watcher = record.topology_watch && topology.watchers.remove(&session_id);
+    if topology.watchers.is_empty() {
+        topology.aggregator.clear();
+        topology.dirty = false;
+        was_watcher.then_some(false)
+    } else {
+        topology.dirty = true;
+        None
+    }
+}
+
+/// Build and fan out a fresh snapshot only when watched state changed. Runs on
+/// the hub timer and never holds roster/topology locks while sending frames.
+fn publish_topology(shared: &Arc<HubShared>, force: bool) {
+    let watchers = shared
+        .topology
+        .lock()
+        .map(|topology| topology.watchers.clone())
+        .unwrap_or_default();
+    if watchers.is_empty() {
+        return;
+    }
+    let (roster, targets) = {
+        let Ok(peers) = shared.peers.lock() else {
+            return;
+        };
+        let roster: Vec<TopologyRosterEntry> = peers
+            .values()
+            .filter_map(|peer| {
+                Some(TopologyRosterEntry {
+                    ip: peer.info.ip.parse::<Ipv4Addr>().ok()?,
+                    name: peer.info.name.clone(),
+                    connected_at_ms: peer.info.connected_at_ms,
+                    telemetry: peer.topology_v1,
+                })
+            })
+            .collect();
+        let targets: Vec<Sender<ServerControl>> = peers
+            .values()
+            .filter(|peer| watchers.contains(&peer.session_id) && peer.topology_v1)
+            .map(|peer| peer.tx.clone())
+            .collect();
+        (roster, targets)
+    };
+    if targets.is_empty() {
+        return;
+    }
+    let snapshot = {
+        let mut topology = shared.topology.lock().unwrap_or_else(|e| e.into_inner());
+        if !topology.dirty && !force {
+            return;
+        }
+        topology.dirty = false;
+        topology.revision = topology.revision.wrapping_add(1).max(1);
+        topology
+            .aggregator
+            .snapshot(&roster, Instant::now(), topology.revision, now_ms())
+    };
+    let event = ServerControl::TopologySnapshot { snapshot };
     for tx in targets {
         let _ = tx.try_send(event.clone());
     }

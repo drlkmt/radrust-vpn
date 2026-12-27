@@ -26,6 +26,9 @@ RadRust VPN — самостоятельная self-hosted альтернати�
 10. **Честность в отчётах.** Не выдавайте clean-room реализацию за совместимую с Radmin. Не называйте RTT приложения ICMP ping. Не заявляйте, что проверены реальный Wintun, публичный NAT или Linux, если соответствующий прогон не выполнялся.
 11. **Диагностика участника честна по определению.** ЛКМ по строке копирует виртуальный IPv4; ПКМ открывает меню. «Проверить ping» — это 4 активных прикладных RTT-запроса RadRust (200 мс интервал, 1500 мс таймаут), не ICMP. «Проверить пересылку пакетов» — 3 синтетических IPv4-эха (protocol 253, RFC 3692, 200 мс интервал, 2000 мс таймаут) через реальный выбор P2P → relay fallback. Новый клиент перехватывает эхо до Wintun/TUN и отвечает по своему текущему маршруту; это не проверка драйвера Wintun или стека ОС. Старый участник не ответит. Диагностика не изменяет `Counters` и `latency_history`, ограничена rate limiter-ом и не является новым control-протоколом. Не добавляйте её результаты в обычный график RTT и не скрывайте оговорку в UI.
 
+
+12. **Топология честна и эфемерна.** `TopologyWatch`/`TopologyReport`/`TopologySnapshot` — только negotiated `topology_v1`, протокол остаётся v2; старым клиентам новые варианты не отправляются, новый клиент со старым хабом показывает только локальный fallback. Сбор идёт только при активных watcher-ах, отчёты очищаются при PeerLeft/закрытии view и не пишутся в профиль. P2P подтверждается только обоими свежими отчётами; RTT используется лишь при совпадении `latency_route` с маршрутом ребра. Граф не должен выдумывать рёбра/метрики. Анимации разрешены только в открытом активном focus-view, с паузой/`RADRUST_REDUCE_MOTION`; на главном экране политика v0.2 без изменений.
+
 ## Карта исходников
 
 | Область | Где смотреть | Назначение |
@@ -34,12 +37,13 @@ RadRust VPN — самостоятельная self-hosted альтернати�
 | Хаб | `src/server.rs`, `src/bin/radrust-hub.rs`, `deploy/` | Регистрация, выделение IP, relay, refresh ростера, systemd |
 | TLS/QUIC | `src/tls.rs` | Сертификат хаба, TOFU, pinning, параметры QUIC |
 | Диагностика участника | `src/diagnostics.rs` | RTT-пробы, синтетическое IPv4-эхо RadRust data plane, статистика, rate limit |
+| Топология комнаты | `src/topology.rs`, `src/bin/radrust_gui/topology_view.rs` | Opt-in самоотчёты, агрегатор P2P/relay-состояний, RTT/jitter, радиальный граф и анимации |
 | Windows-клиент | `src/client.rs`, `src/gui_backend.rs`, `src/state.rs` | Подключение, P2P hole punching, backoff, RTT, несколько комнат |
 | Сетевой адаптер | `src/tun.rs`, `src/wintun_embedded.rs` | Wintun, IP/маршрут, кэш DLL, SHA-256 и DACL |
-| GUI | `src/bin/radrust-gui.rs`, `src/bin/radrust_gui/theme.rs`, `theme_tests.rs` | egui-экран, комнаты, сдержанная обратная связь, семантическая палитра и тесты контраста |
+| GUI | `src/bin/radrust-gui.rs`, `src/bin/radrust_gui/theme.rs`, `theme_tests.rs`, `radrust_gui/topology_view.rs` | egui-экран, комнаты, сдержанная обратная связь, семантическая палитра и тесты контраста |
 | CLI/веб | `src/main.rs`, `src/web.rs`, `web/` | Консольный клиент, loopback API с токеном, legacy-дашборд |
 | Инвайты/хранение | `src/invite.rs`, `src/storage.rs`, `src/util.rs` | Токены, атомарная запись, права файлов, hex |
-| Тесты | `tests/hub_integration.rs`, `#[cfg(test)]` в модулях | 5 QUIC-интеграционных и 30 unit-тестов на Windows (включая 2 теста дизайн-системы); 13 переносимых unit-тестов в Linux/WSL |
+| Тесты | `tests/hub_integration.rs`, `#[cfg(test)]` в модулях | 5 QUIC-интеграционных и 39 unit-тестов на Windows (включая 2 теста дизайн-системы и 9 тестов топологии/протокола); 22 переносимых unit-теста в Linux/WSL |
 | E2E | `scripts/e2e.ps1` | Реальные процессы CLI-хаба/двух клиентов, ростер, HTTP/токен, статус |
 | История | `docs/RADMIN-REVERSE.md`, `docs/COMPATIBILITY.md`, `docs/VERIFICATION-*.md` | Что и как уже проверялось; сверяйте даты и исторические оговорки |
 
@@ -59,13 +63,13 @@ RadRust VPN — самостоятельная self-hosted альтернати�
 ```powershell
 .\scripts\dev.cmd doctor       # проверить инструменты и целостность Wintun
 .\scripts\dev.cmd verify       # rustfmt-check + clippy -D warnings + nextest
-.\scripts\dev.cmd test         # быстрые 35 тестов через cargo-nextest
+.\scripts\dev.cmd test         # быстрые 44 теста через cargo-nextest
 .\scripts\dev.cmd test-cargo   # канонический cargo test --workspace --all-targets --locked
 .\scripts\dev.cmd release      # собрать target\release, не трогая bin/dist
 .\scripts\dev.cmd e2e          # реальный legacy CLI end-to-end
 .\scripts\dev.cmd audit        # RustSec-аудит Cargo.lock (см. ниже)
 .\scripts\dev.cmd coverage     # покрытие переносимого ядра в WSL
-.\scripts\dev.cmd linux verify # fmt+clippy+13 unit-тестов в Ubuntu WSL
+.\scripts\dev.cmd linux verify # fmt+clippy+22 unit-теста в Ubuntu WSL
 ```
 
 Если политика запуска PowerShell мешает, `dev.cmd` сам вызывает дочерний Windows PowerShell с `-ExecutionPolicy Bypass`; глобальная политика не меняется. Прямые `cargo` команды тоже работают после обновления PATH; Cargo-алиасы: `cargo check-all`, `cargo nt`, `cargo lint`, `cargo fmt-check`. Cargo config направляет TMP/TEMP сборки в `.dev-tmp` внутри проекта — это важно для `ring`/GCC в ограниченных Windows-сессиях.

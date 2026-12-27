@@ -184,6 +184,7 @@ mod linux_impl {
                 p2p_pubkey: None,
                 p2p_cert_der: None,
                 roster_refresh: false,
+                topology_v1: false,
             },
         )
         .await?;

@@ -27,6 +27,9 @@ use crate::protocol::{
 use crate::state::{ClientCommand, ClientState};
 use crate::storage::{load_profile, save_profile, ClientProfile, RuntimeFile};
 use crate::tls::{self, QUIC_SERVER_NAME};
+use crate::topology::{
+    jitter_from_history, TopologyNeighbor, TopologyRoute, TOPOLOGY_REPORT_INTERVAL_MS,
+};
 use crate::tun::{WintunDevice, ADAPTER_NAME};
 use crate::util::now_ms;
 use crate::web;
@@ -175,7 +178,7 @@ pub async fn dial(
     display_name: &str,
     requested_ip: Option<&str>,
 ) -> Result<ClientConnection> {
-    dial_with_p2p(invite, display_name, requested_ip, None, None).await
+    dial_with_p2p(invite, display_name, requested_ip, None, None, false).await
 }
 
 async fn dial_with_p2p(
@@ -184,6 +187,7 @@ async fn dial_with_p2p(
     requested_ip: Option<&str>,
     p2p_pubkey: Option<String>,
     p2p_cert_der: Option<String>,
+    topology_v1: bool,
 ) -> Result<ClientConnection> {
     let cert = invite.certificate_bytes()?;
     let config = tls::quic_client_config(&cert)?;
@@ -219,6 +223,7 @@ async fn dial_with_p2p(
         p2p_pubkey,
         p2p_cert_der,
         roster_refresh: true,
+        topology_v1,
     };
     write_frame(&mut send, &register).await?;
     Ok(ClientConnection {
@@ -272,6 +277,7 @@ pub async fn probe_open_room(address: &str, display_name: &str) -> Result<Invite
             p2p_pubkey: None,
             p2p_cert_der: None,
             roster_refresh: false,
+            topology_v1: false,
         },
     )
     .await?;
@@ -462,8 +468,13 @@ async fn on_probe_reply(
     match probe.purpose {
         ProbePurpose::Background => {
             last_reply.insert(from_ip, Instant::now());
+            let route = match probe.route {
+                Some(DiagnosticRoute::Direct) => Some(TopologyRoute::Direct),
+                Some(DiagnosticRoute::Relay) => Some(TopologyRoute::Relay),
+                _ => None,
+            };
             state
-                .record_peer_latency(&from_ip.to_string(), rtt_ms)
+                .record_peer_latency(&from_ip.to_string(), rtt_ms, route)
                 .await;
         }
         ProbePurpose::Diagnostic(kind) => {
@@ -482,6 +493,64 @@ async fn on_probe_reply(
                 .await;
         }
     }
+}
+
+/// Build and send one ephemeral self-report. Route comes from the actual
+/// authenticated direct connection set; RTT is retained only if it was
+/// measured on that same route. The hub validates targets against its roster.
+async fn send_topology_report(
+    send: &mut SendStream,
+    state: &ClientState,
+    assigned_ip: Ipv4Addr,
+    direct_links: &HashMap<Ipv4Addr, Connection>,
+    seq: &mut u64,
+) -> bool {
+    let snapshot = state.snapshot().await;
+    let neighbors: Vec<TopologyNeighbor> = snapshot
+        .peers
+        .iter()
+        .filter_map(|peer| {
+            let target = peer.ip.parse::<Ipv4Addr>().ok()?;
+            if target == assigned_ip {
+                return None;
+            }
+            let route = if direct_links.contains_key(&target) {
+                TopologyRoute::Direct
+            } else {
+                TopologyRoute::Relay
+            };
+            let latency_matches_route =
+                peer.latency_ms.is_some() && peer.latency_route == Some(route);
+            let latency_ms = if latency_matches_route {
+                peer.latency_ms
+            } else {
+                None
+            };
+            let jitter_ms = if latency_ms.is_some() {
+                jitter_from_history(&peer.latency_history)
+            } else {
+                None
+            };
+            Some(TopologyNeighbor {
+                peer_ip: peer.ip.clone(),
+                connected_at_ms: peer.connected_at_ms,
+                route,
+                latency_ms,
+                latency_route: latency_ms.and(peer.latency_route),
+                jitter_ms,
+            })
+        })
+        .collect();
+    *seq = seq.wrapping_add(1).max(1);
+    write_frame(
+        send,
+        &ClientControl::TopologyReport {
+            seq: *seq,
+            neighbors,
+        },
+    )
+    .await
+    .is_ok()
 }
 
 enum SessionExit {
@@ -868,6 +937,7 @@ async fn run_session(
         profile.last_ip.as_deref().filter(|s| !s.is_empty()),
         offered_pubkey,
         offered_cert,
+        true,
     )
     .await
     {
@@ -895,14 +965,15 @@ async fn run_session(
             })
         }
     };
-    let (assigned_text, prefix_len, mtu, hub_name) = match first {
+    let (assigned_text, prefix_len, mtu, hub_name, topology_negotiated) = match first {
         ServerControl::RegisterOk {
             assigned_ip,
             prefix_len,
             mtu,
             hub_name,
+            topology_v1,
             ..
-        } => (assigned_ip, prefix_len, mtu, hub_name),
+        } => (assigned_ip, prefix_len, mtu, hub_name, topology_v1),
         ServerControl::RegisterError { code, message } => {
             return Err(anyhow!(
                 "hub rejected registration [{code}]: {message}. Проверьте инвайт и его срок действия."
@@ -978,6 +1049,8 @@ async fn run_session(
     state
         .mark_connected(&assigned_text, prefix_len, mtu, &hub_name, tun_ready)
         .await;
+    state.set_topology_supported(topology_negotiated).await;
+    state.set_topology(None).await;
     if tun_ready {
         eprintln!(
             "[client] connected as {} ({assigned_ip}/{prefix_len}) - adapter {ADAPTER_NAME}, MTU {mtu}",
@@ -1014,6 +1087,15 @@ async fn run_session(
     probe_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut diagnostic_tick = tokio::time::interval(Duration::from_millis(25));
     diagnostic_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut topology_reporting = false;
+    let mut topology_seq = 0u64;
+    let mut topology_tick =
+        tokio::time::interval(Duration::from_millis(TOPOLOGY_REPORT_INTERVAL_MS));
+    topology_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    topology_tick.tick().await;
+    if topology_negotiated && state.topology_watch_requested() {
+        let _ = write_frame(&mut send, &ClientControl::TopologyWatch { enabled: true }).await;
+    }
     let accept_task = if p2p_enabled {
         direct_endpoint.set_server_config(Some(tls::quic_server_config(&direct_identity)?));
         Some(tokio::spawn(direct_accept_loop(
@@ -1135,6 +1217,28 @@ async fn run_session(
                                 .await;
                             }
                         }
+                        ServerControl::TopologyWatch { enabled } => {
+                            if topology_negotiated {
+                                topology_reporting = enabled;
+                                if enabled {
+                                    let _ = send_topology_report(
+                                        &mut send,
+                                        state,
+                                        assigned_ip,
+                                        &direct_links,
+                                        &mut topology_seq,
+                                    )
+                                    .await;
+                                } else if !state.topology_watch_requested() {
+                                    state.set_topology(None).await;
+                                }
+                            }
+                        }
+                        ServerControl::TopologySnapshot { snapshot } => {
+                            if topology_negotiated && state.topology_watch_requested() {
+                                state.set_topology(Some(snapshot)).await;
+                            }
+                        }
                         ServerControl::RegisterOk { .. } | ServerControl::RegisterError { .. } => {}
                     },
                     Some(SessionEvent::Datagram(packet)) => {
@@ -1205,6 +1309,9 @@ async fn run_session(
                             let reader = tokio::spawn(direct_datagram_reader(peer_ip, direct, event_tx.clone()));
                             direct_readers.insert(peer_ip, reader);
                             state.set_peer_mode(&peer_ip.to_string(), "direct").await;
+                            if topology_reporting {
+                                let _ = send_topology_report(&mut send, state, assigned_ip, &direct_links, &mut topology_seq).await;
+                            }
                             if prefer_new {
                                 if let Some(task) = dial_tasks.remove(&peer_ip) {
                                     task.abort();
@@ -1269,6 +1376,9 @@ async fn run_session(
                                 task.abort();
                             }
                             state.set_peer_mode(&peer_ip.to_string(), "relay").await;
+                            if topology_reporting {
+                                let _ = send_topology_report(&mut send, state, assigned_ip, &direct_links, &mut topology_seq).await;
+                            }
                             state.clear_peer_p2p_retry(&peer_ip.to_string()).await;
                             eprintln!("[p2p] direct link with {peer_ip} lost; falling back to relay");
                             if p2p_enabled {
@@ -1383,7 +1493,7 @@ async fn run_session(
                                 peer: ip,
                                 sent_at,
                                 purpose: ProbePurpose::Background,
-                                route: None,
+                                route: Some(DiagnosticRoute::Direct),
                             });
                             continue;
                         }
@@ -1395,7 +1505,7 @@ async fn run_session(
                             peer: ip,
                             sent_at,
                             purpose: ProbePurpose::Background,
-                            route: None,
+                            route: Some(DiagnosticRoute::Relay),
                         });
                     }
                 }
@@ -1545,9 +1655,32 @@ async fn run_session(
                         .await;
                 }
             }
+            _ = topology_tick.tick() => {
+                if topology_reporting
+                    && !send_topology_report(&mut send, state, assigned_ip, &direct_links, &mut topology_seq).await
+                {
+                    break SessionExit::Disconnected {
+                        reason: "topology report control write failed".into(),
+                        was_connected: true,
+                    };
+                }
+            }
             command = cmd_rx.recv() => {
                 match command {
                     Some(ClientCommand::Shutdown) | None => break SessionExit::Shutdown,
+                    Some(ClientCommand::WatchTopology(enabled)) => {
+                        if topology_negotiated {
+                            if write_frame(&mut send, &ClientControl::TopologyWatch { enabled }).await.is_err() {
+                                break SessionExit::Disconnected {
+                                    reason: "topology watch control write failed".into(),
+                                    was_connected: true,
+                                };
+                            }
+                            if !enabled {
+                                topology_reporting = false;
+                            }
+                        }
+                    }
                     Some(ClientCommand::RetryP2p) => {
                         if p2p_enabled {
                             // Manual retry: cancel sleeps/handshakes and restart
@@ -1680,6 +1813,8 @@ async fn engine_loop(
                 state
                     .mark_disconnected("reconnecting", Some(reason.clone()))
                     .await;
+                state.set_topology(None).await;
+                state.set_topology_supported(false).await;
                 if was_connected {
                     backoff_secs = 1;
                 }
@@ -1693,7 +1828,8 @@ async fn engine_loop(
                             Some(ClientCommand::RetryP2p) => {}
                             Some(ClientCommand::RetryPeerP2p(_))
                             | Some(ClientCommand::RunDiagnostic { .. })
-                            | Some(ClientCommand::DismissDiagnostic { .. }) => {}
+                            | Some(ClientCommand::DismissDiagnostic { .. })
+                            | Some(ClientCommand::WatchTopology(_)) => {}
                         }
                     }
                 }
@@ -2062,7 +2198,7 @@ mod room_address_tests {
                 peer: peer_ip,
                 sent_at: Instant::now(),
                 purpose: ProbePurpose::Background,
-                route: None,
+                route: Some(DiagnosticRoute::Relay),
             },
         );
         on_probe_reply(

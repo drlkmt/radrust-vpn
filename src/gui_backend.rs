@@ -93,6 +93,11 @@ pub enum BackendCmd {
         id: String,
         peer_ip: String,
     },
+    /// Open/close the live topology view and its telemetry subscription.
+    WatchTopology {
+        id: String,
+        enabled: bool,
+    },
     Forget {
         id: String,
     },
@@ -533,6 +538,18 @@ impl Backend {
                 active
                     .client
                     .dismiss_diagnostic(peer_ip)
+                    .map_err(anyhow::Error::msg)
+            }
+            BackendCmd::WatchTopology { id, enabled } => {
+                let Some(active) = self.active.get(&id) else {
+                    if enabled {
+                        bail!("Эта комната сейчас не подключена");
+                    }
+                    return Ok(());
+                };
+                active
+                    .client
+                    .watch_topology(enabled)
                     .map_err(anyhow::Error::msg)
             }
             BackendCmd::Forget { id } => self.forget(&id).await,

@@ -5,6 +5,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+use crate::topology::{TopologyNeighbor, TopologySnapshot};
+
 /// Version 2 is the roster/P2P/latency-only wire protocol.
 pub const PROTOCOL_VERSION: u16 = 2;
 pub const DEFAULT_MTU: u16 = 1200;
@@ -31,11 +33,21 @@ pub enum ClientControl {
         /// omit this field; old hubs ignore the unknown field.
         #[serde(default)]
         roster_refresh: bool,
+        /// Opt-in for ephemeral topology telemetry. Old hubs ignore the field.
+        #[serde(default)]
+        topology_v1: bool,
     },
     /// Ask the hub to deliver a latency probe to another virtual IP.
     Ping { to_ip: String, nonce: u64 },
     /// Answer a latency probe received from another participant.
     PingReply { to_ip: String, nonce: u64 },
+    /// Viewer asks the hub to collect topology reports while its graph is open.
+    TopologyWatch { enabled: bool },
+    /// Ephemeral self-report from a topology-capable client while somebody watches.
+    TopologyReport {
+        seq: u64,
+        neighbors: Vec<TopologyNeighbor>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -65,6 +77,10 @@ pub enum ServerControl {
         network_id: Option<String>,
         #[serde(default)]
         subnet_base: Option<String>,
+        /// Hub accepts topology_v1 frames. Old clients ignore unknown fields;
+        /// old hubs omit it and new clients then stay in local-only mode.
+        #[serde(default)]
+        topology_v1: bool,
     },
     RegisterError {
         code: String,
@@ -89,6 +105,14 @@ pub enum ServerControl {
     PingReply {
         from_ip: String,
         nonce: u64,
+    },
+    /// Hub tells capable clients to start/stop sending self-reports.
+    TopologyWatch {
+        enabled: bool,
+    },
+    /// Aggregated ephemeral topology, delivered only to active viewers.
+    TopologySnapshot {
+        snapshot: TopologySnapshot,
     },
 }
 
@@ -420,6 +444,7 @@ mod tests {
             old_msg,
             ClientControl::Register {
                 roster_refresh: false,
+                topology_v1: false,
                 ..
             }
         ));
@@ -436,6 +461,7 @@ mod tests {
             "p2p_pubkey": null,
             "p2p_cert_der": null,
             "roster_refresh": true,
+            "topology_v1": true,
             "future_extension": 123
         });
         let new_msg: ClientControl = serde_json::from_value(new).unwrap();
@@ -443,9 +469,70 @@ mod tests {
             new_msg,
             ClientControl::Register {
                 roster_refresh: true,
+                topology_v1: true,
                 ..
             }
         ));
+        assert_eq!(PROTOCOL_VERSION, 2);
+    }
+
+    #[test]
+    fn topology_extension_is_opt_in_and_old_registration_replies_stay_valid() {
+        use crate::topology::{TopologyReport, TopologySnapshot};
+        // Old hub reply (without subnet_base/topology fields) decodes with capability off.
+        let old_reply = serde_json::json!({
+            "type": "register_ok", "assigned_ip": "10.66.0.2", "prefix_len": 16,
+            "mtu": 1200, "hub_name": "Old hub", "server_time_ms": 1
+        });
+        let decoded: ServerControl = serde_json::from_value(old_reply).unwrap();
+        assert!(matches!(
+            decoded,
+            ServerControl::RegisterOk {
+                topology_v1: false,
+                ..
+            }
+        ));
+        let new_reply = serde_json::json!({
+            "type": "register_ok", "assigned_ip": "10.66.0.2", "prefix_len": 16,
+            "mtu": 1200, "hub_name": "New hub", "server_time_ms": 1,
+            "subnet_base": "10.66.0.0", "topology_v1": true
+        });
+        assert!(matches!(
+            serde_json::from_value::<ServerControl>(new_reply).unwrap(),
+            ServerControl::RegisterOk {
+                topology_v1: true,
+                ..
+            }
+        ));
+        assert_eq!(
+            serde_json::to_value(ClientControl::TopologyWatch { enabled: true }).unwrap()["type"],
+            "topology_watch"
+        );
+        let report = TopologyReport {
+            seq: 7,
+            neighbors: vec![],
+        };
+        assert_eq!(
+            serde_json::to_value(ClientControl::TopologyReport {
+                seq: report.seq,
+                neighbors: report.neighbors.clone()
+            })
+            .unwrap()["type"],
+            "topology_report"
+        );
+        let snapshot = TopologySnapshot::default();
+        let event = serde_json::to_value(ServerControl::TopologySnapshot {
+            snapshot: snapshot.clone(),
+        })
+        .unwrap();
+        assert_eq!(event["type"], "topology_snapshot");
+        assert!(
+            matches!(serde_json::from_value::<ServerControl>(event).unwrap(), ServerControl::TopologySnapshot { snapshot: decoded } if decoded == snapshot)
+        );
+        assert_eq!(
+            serde_json::to_value(ServerControl::TopologyWatch { enabled: false }).unwrap()["type"],
+            "topology_watch"
+        );
         assert_eq!(PROTOCOL_VERSION, 2);
     }
 }
