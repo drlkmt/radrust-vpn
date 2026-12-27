@@ -116,6 +116,7 @@ async fn register_legacy(invite: &Invite, local_addr: std::net::SocketAddr) -> C
             p2p_cert_der: None,
             roster_refresh: false,
             topology_v1: false,
+            topology_chunked_v1: false,
             health_v1: false,
         },
     )

@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::engine::general_purpose::{STANDARD as BASE64_STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine as _;
 use bytes::Bytes;
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
@@ -225,6 +225,7 @@ async fn dial_with_p2p(
         p2p_cert_der,
         roster_refresh: true,
         topology_v1,
+        topology_chunked_v1: topology_v1,
         health_v1: topology_v1,
     };
     write_frame(&mut send, &register).await?;
@@ -280,6 +281,7 @@ pub async fn probe_open_room(address: &str, display_name: &str) -> Result<Invite
             p2p_cert_der: None,
             roster_refresh: false,
             topology_v1: false,
+            topology_chunked_v1: false,
             health_v1: false,
         },
     )
@@ -498,6 +500,16 @@ async fn on_probe_reply(
     }
 }
 
+struct ChunkAssembly {
+    transfer_id: u64,
+    revision: u64,
+    generated_at_ms: u64,
+    total: u32,
+    total_bytes: usize,
+    next_index: u32,
+    bytes: Vec<u8>,
+}
+
 /// Build and send one ephemeral self-report. Route comes from the actual
 /// authenticated direct connection set; RTT is retained only if it was
 /// measured on that same route. The hub validates targets against its roster.
@@ -535,27 +547,27 @@ async fn send_topology_report(
             } else {
                 None
             };
-            let (loss_percent, consecutive_misses) =
-                if latency_ms.is_some() && !peer.probe_outcomes.is_empty() {
-                    let total = peer.probe_outcomes.len();
-                    let missed = peer
-                        .probe_outcomes
-                        .iter()
-                        .filter(|outcome| **outcome == 0)
-                        .count();
-                    let tail = peer
-                        .probe_outcomes
-                        .iter()
-                        .rev()
-                        .take_while(|outcome| **outcome == 0)
-                        .count();
-                    (
-                        Some(((missed * 100 + total / 2) / total) as u8),
-                        Some(tail.min(255) as u8),
-                    )
-                } else {
-                    (None, None)
-                };
+            let route_outcomes: Vec<bool> = peer
+                .probe_outcomes
+                .iter()
+                .filter(|outcome| outcome.route == Some(route))
+                .map(|outcome| outcome.replied)
+                .collect();
+            let (loss_percent, consecutive_misses) = if route_outcomes.is_empty() {
+                (None, None)
+            } else {
+                let total = route_outcomes.len();
+                let missed = route_outcomes.iter().filter(|replied| !**replied).count();
+                let tail = route_outcomes
+                    .iter()
+                    .rev()
+                    .take_while(|replied| !**replied)
+                    .count();
+                (
+                    Some(((missed * 100 + total / 2) / total) as u8),
+                    Some(tail.min(255) as u8),
+                )
+            };
             Some(TopologyNeighbor {
                 peer_ip: peer.ip.clone(),
                 connected_at_ms: peer.connected_at_ms,
@@ -995,36 +1007,45 @@ async fn run_session(
             })
         }
     };
-    let (assigned_text, prefix_len, mtu, hub_name, topology_negotiated, health_negotiated) =
-        match first {
-            ServerControl::RegisterOk {
-                assigned_ip,
-                prefix_len,
-                mtu,
-                hub_name,
-                topology_v1,
-                health_v1,
-                ..
-            } => (
-                assigned_ip,
-                prefix_len,
-                mtu,
-                hub_name,
-                topology_v1,
-                health_v1,
-            ),
-            ServerControl::RegisterError { code, message } => {
-                return Err(anyhow!(
+    let (
+        assigned_text,
+        prefix_len,
+        mtu,
+        hub_name,
+        topology_negotiated,
+        health_negotiated,
+        chunked_negotiated,
+    ) = match first {
+        ServerControl::RegisterOk {
+            assigned_ip,
+            prefix_len,
+            mtu,
+            hub_name,
+            topology_v1,
+            health_v1,
+            topology_chunked_v1,
+            ..
+        } => (
+            assigned_ip,
+            prefix_len,
+            mtu,
+            hub_name,
+            topology_v1,
+            health_v1,
+            topology_chunked_v1 && topology_v1,
+        ),
+        ServerControl::RegisterError { code, message } => {
+            return Err(anyhow!(
                 "hub rejected registration [{code}]: {message}. Проверьте инвайт и его срок действия."
             ));
-            }
-            _ => {
-                return Ok(SessionExit::Disconnected {
-                    reason: "hub sent an unexpected first control frame".into(),
-                    was_connected: false,
-                })
-            }
-        };
+        }
+        _ => {
+            return Ok(SessionExit::Disconnected {
+                reason: "hub sent an unexpected first control frame".into(),
+                was_connected: false,
+            })
+        }
+    };
     let assigned_ip: Ipv4Addr = assigned_text.parse().with_context(|| {
         format!("hub returned an invalid virtual IPv4 address: {assigned_text}")
     })?;
@@ -1090,6 +1111,7 @@ async fn run_session(
         .await;
     state.set_topology_supported(topology_negotiated).await;
     state.set_health_supported(health_negotiated).await;
+    state.set_topology_transfer_error(None).await;
     state.set_topology(None).await;
     if tun_ready {
         eprintln!(
@@ -1129,6 +1151,7 @@ async fn run_session(
     diagnostic_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut topology_reporting = false;
     let mut topology_seq = 0u64;
+    let mut topology_chunks: Option<ChunkAssembly> = None;
     let mut topology_tick =
         tokio::time::interval(Duration::from_millis(TOPOLOGY_REPORT_INTERVAL_MS));
     topology_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -1273,6 +1296,59 @@ async fn run_session(
                                 } else if !state.topology_watch_requested() {
                                     state.set_topology(None).await;
                                 }
+                            }
+                        }
+                        ServerControl::TopologySnapshotChunk { transfer_id, revision, generated_at_ms, index, total, total_bytes, data } => {
+                            if topology_negotiated && state.topology_watch_requested() {
+                                let total_bytes = total_bytes as usize;
+                                let valid_shape = chunked_negotiated && total > 0 && total <= 1024 && total_bytes > 0 && total_bytes <= 16 * 1024 * 1024 && (total as usize) * (32 * 1024) >= total_bytes;
+                                let mut reset = !valid_shape;
+                                let mut error = None;
+                                if valid_shape {
+                                    if index == 0 {
+                                        topology_chunks = Some(ChunkAssembly { transfer_id, revision, generated_at_ms, total, total_bytes, next_index: 0, bytes: Vec::with_capacity(total_bytes) });
+                                    }
+                                    if topology_chunks.is_none() { reset = true; error = Some("Получен фрагмент без начала снимка".to_string()); }
+                                    if let Some(assembly) = topology_chunks.as_mut() {
+                                        if !reset && (assembly.transfer_id != transfer_id || assembly.revision != revision || assembly.total != total || assembly.total_bytes != total_bytes || assembly.next_index != index) {
+                                            reset = true; error = Some("Передача снимка нарушена: неожиданный порядок фрагментов".to_string());
+                                        }
+                                        if !reset {
+                                            match BASE64_STANDARD.decode(data.as_bytes()) {
+                                                Ok(decoded) if decoded.len() <= 32 * 1024 && assembly.bytes.len().saturating_add(decoded.len()) <= assembly.total_bytes => {
+                                                    assembly.bytes.extend_from_slice(&decoded);
+                                                    assembly.next_index += 1;
+                                                    if assembly.next_index == assembly.total {
+                                                        if assembly.bytes.len() != assembly.total_bytes {
+                                                            error = Some("Передача снимка оборвана: неверная длина".to_string());
+                                                        } else {
+                                                            match serde_json::from_slice::<crate::topology::TopologySnapshot>(&assembly.bytes) {
+                                                                Ok(snapshot) if snapshot.revision == assembly.revision && snapshot.generated_at_ms == assembly.generated_at_ms => state.set_topology(Some(snapshot)).await,
+                                                                _ => error = Some("Не удалось декодировать переданный снимок топологии".to_string()),
+                                                            }
+                                                        }
+                                                        topology_chunks = None;
+                                                    }
+                                                }
+                                                _ => { reset = true; error = Some("Повреждён фрагмент снимка топологии".to_string()); }
+                                            }
+                                        }
+                                    }
+                                } else { error = Some("Хаб предложил неподдерживаемый формат снимка топологии".to_string()); }
+                                if reset { topology_chunks = None; }
+                                if let Some(message) = error {
+                                    let _ = reset;
+                                    topology_chunks = None;
+                                    state.set_topology(None).await;
+                                    state.set_topology_transfer_error(Some(message)).await;
+                                }
+                            }
+                        }
+                        ServerControl::TopologyTransferError { message } => {
+                            if topology_negotiated && state.topology_watch_requested() {
+                                topology_chunks = None;
+                                state.set_topology(None).await;
+                                state.set_topology_transfer_error(Some(message)).await;
                             }
                         }
                         ServerControl::TopologySnapshot { snapshot } => {
@@ -1518,17 +1594,26 @@ async fn run_session(
             }
             _ = probe_tick.tick() => {
                 let now = Instant::now();
-                let missed: Vec<Ipv4Addr> = probe_pending
+                let missed: Vec<(Ipv4Addr, Option<TopologyRoute>)> = probe_pending
                     .iter()
                     .filter(|(_, probe)| probe.purpose == ProbePurpose::Background && now.saturating_duration_since(probe.sent_at) >= Duration::from_secs(4))
-                    .map(|(_, probe)| probe.peer)
+                    .map(|(_, probe)| {
+                        let route = match probe.route {
+                            Some(DiagnosticRoute::Direct) => Some(TopologyRoute::Direct),
+                            Some(DiagnosticRoute::Relay) => Some(TopologyRoute::Relay),
+                            _ => None,
+                        };
+                        (probe.peer, route)
+                    })
                     .collect();
                 probe_pending.retain(|_, probe| {
                     matches!(probe.purpose, ProbePurpose::Diagnostic(_))
                         || now.saturating_duration_since(probe.sent_at) < Duration::from_secs(4)
                 });
-                for ip in missed {
-                    state.record_peer_probe_miss(&ip.to_string()).await;
+                for (ip, route) in missed {
+                    if let Some(route) = route {
+                        state.record_peer_probe_miss(&ip.to_string(), route).await;
+                    }
                 }
                 let stale: Vec<Ipv4Addr> = probe_last_reply
                     .iter()
@@ -1878,9 +1963,7 @@ async fn engine_loop(
                 state
                     .mark_disconnected("reconnecting", Some(reason.clone()))
                     .await;
-                state.set_topology(None).await;
-                state.set_topology_supported(false).await;
-                state.set_health_supported(false).await;
+                state.clear_ephemeral_session().await;
                 if was_connected {
                     backoff_secs = 1;
                 }
@@ -1913,6 +1996,7 @@ async fn engine_loop(
                         s.connected_since_ms = None;
                     })
                     .await;
+                state.clear_ephemeral_session().await;
                 return Err(err);
             }
         }

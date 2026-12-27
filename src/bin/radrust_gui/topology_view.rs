@@ -10,7 +10,8 @@ struct AuditState {
     active: bool,
     /// 0 = Ping pending, 1 = Forwarding pending, 2 = peer finished.
     stages: std::collections::HashMap<String, u8>,
-    in_flight: std::collections::HashMap<String, (DiagnosticKind, Instant)>,
+    in_flight: std::collections::HashMap<String, (DiagnosticKind, Instant, u64)>,
+    stopping: bool,
     completed_peers: usize,
     total_peers: usize,
 }
@@ -40,6 +41,8 @@ struct TopologyUi {
     audit: AuditState,
     port: Option<PortProbeUi>,
     port_input: String,
+    port_error: Option<String>,
+    auto_fit: bool,
 }
 
 struct EdgeDraw {
@@ -223,6 +226,8 @@ impl RadRustApp {
                 audit: AuditState::default(),
                 port: None,
                 port_input: "25565".to_string(),
+                port_error: None,
+                auto_fit: true,
             });
         }
         #[cfg(debug_assertions)]
@@ -230,7 +235,7 @@ impl RadRustApp {
             if let (Some(ui), Some(snapshot)) = (self.topology_ui.as_mut(), self.model.snapshots.get(&room_id)) {
                 let stages: std::collections::HashMap<String, u8> = snapshot.peers.iter().map(|peer| (peer.ip.clone(), 0u8)).collect();
                 let total = stages.len();
-                ui.audit = AuditState { active: total > 0, stages, in_flight: std::collections::HashMap::new(), completed_peers: 0, total_peers: total };
+                ui.audit = AuditState { active: total > 0, stages, in_flight: std::collections::HashMap::new(), stopping: false, completed_peers: 0, total_peers: total };
             }
         }
         self.modal = Modal::Topology(room_id.clone());
@@ -303,9 +308,12 @@ impl RadRustApp {
                     if let Some(result) = live_snapshot.as_ref().and_then(|live| live.port_check_results.iter().find(|r| r.request_id == probe.request_id && r.from_ip == probe.peer_ip)) {
                         probe.listener = Some(result.listener);
                         probe.listener_done = true;
-                    } else if probe.started.elapsed() > Duration::from_millis(1500) {
-                        probe.listener = Some(PortListenerState::Unknown);
-                        probe.listener_done = true;
+                    } else {
+                        if probe.started.elapsed() > Duration::from_millis(1500) {
+                            // Provisional uncertainty only: keep matching a late reply until TTL.
+                            probe.listener = Some(PortListenerState::Unknown);
+                        }
+                        if probe.started.elapsed() > Duration::from_millis(5000) { probe.listener_done = true; }
                     }
                 }
                 if probe.tcp.is_none() {
@@ -322,10 +330,10 @@ impl RadRustApp {
                 if !probe.listener_done || probe.tcp.is_none() { ctx.request_repaint_after(Duration::from_millis(80)); }
             }
         }
-        let local_diags: Vec<LocalDiagnostic> = live_snapshot.as_ref().map(|live| live.peers.iter().filter_map(|peer| peer.diagnostic.clone().map(|diagnostic| LocalDiagnostic { peer_ip: peer.ip.clone(), diagnostic })).collect()).unwrap_or_default();
+        let local_diags: Vec<LocalDiagnostic> = live_snapshot.as_ref().map(|live| live.peers.iter().flat_map(|peer| peer.ping_diagnostic.clone().into_iter().chain(peer.forwarding_diagnostic.clone()).map(move |diagnostic| LocalDiagnostic { peer_ip: peer.ip.clone(), diagnostic })).collect()).unwrap_or_default();
         let mut health = topo_snapshot.as_ref().map(|snapshot| evaluate_health(snapshot, self_ip.as_deref(), &local_diags)).unwrap_or_default();
         if let (Some(probe), Some(snapshot)) = (ui_state.port.as_ref(), topo_snapshot.as_ref()) {
-            if probe.listener_done {
+            if probe.listener_done || probe.started.elapsed() > Duration::from_millis(1500) {
                 if let Some(tcp) = probe.tcp.as_ref() {
                     let name = snapshot.node(&probe.peer_ip).map(|n| n.name.clone()).unwrap_or_else(|| probe.peer_ip.clone());
                     health.add_finding(evaluate_port(&probe.peer_ip, &name, probe.port, probe.listener, tcp));
@@ -362,14 +370,14 @@ impl RadRustApp {
                 if health_resp.hovered() || ui_state.health_panel_open { ui.painter().rect_filled(health_rect, CornerRadius::same(RADIUS_SMALL), SURFACE_HOVER); }
                 let health_color = if health.errors > 0 { DANGER } else if health.warnings > 0 { WARNING } else { TEXT_SECONDARY };
                 ui.painter().text(health_rect.center(), Align2::CENTER_CENTER, format!("Проблемы: {problem_count}"), semibold_font(11.0), health_color);
-                if health_resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Открыть или свернуть панель здоровья сети: ошибки, предупреждения и ограничения").clicked() { ui_state.health_panel_open = !ui_state.health_panel_open; ui_state.health_scroll = 0.0; }
+                if health_resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Открыть или свернуть панель здоровья сети: ошибки, предупреждения и ограничения").clicked() { ui_state.health_panel_open = !ui_state.health_panel_open; ui_state.health_scroll = 0.0; ui_state.auto_fit = true; }
                 right = health_rect.left() - 8.0;
                 if ui_state.zoom != 1.0 || ui_state.pan != Vec2::ZERO {
                     let fit_rect = Rect::from_min_size(Pos2::new(right - 82.0, header.center().y - 15.0), Vec2::new(82.0, 30.0));
                     let fit_resp = ui.interact(fit_rect, Id::new("topo_fit"), Sense::click());
                     if fit_resp.hovered() { ui.painter().rect_filled(fit_rect, CornerRadius::same(RADIUS_SMALL), SURFACE_HOVER); }
                     ui.painter().text(fit_rect.center(), Align2::CENTER_CENTER, "Поместить", regular_font(11.0), if fit_resp.hovered() { TEXT_PRIMARY } else { TEXT_SECONDARY });
-                    if fit_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() { ui_state.zoom = 1.0; ui_state.pan = Vec2::ZERO; }
+                    if fit_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() { ui_state.auto_fit = true; }
                     right = fit_rect.left() - 8.0;
                 }
                 let freshness = match ui_state.last_update {
@@ -401,7 +409,8 @@ impl RadRustApp {
                     gy += 24.0;
                 }
                 let Some(snapshot) = topo_snapshot.as_ref() else {
-                    let message = if connected && !supported { "Хаб не поддерживает полную телеметрию" } else if connected { "Собираем данные о связях…" } else { "Комната не подключена" };
+                    let transfer_error = live_snapshot.as_ref().and_then(|live| live.topology_transfer_error.as_deref());
+                    let message = if connected && !supported { "Хаб не поддерживает полную телеметрию" } else if let Some(error) = transfer_error { error } else if connected { "Собираем данные о связях…" } else { "Комната не подключена" };
                     ui.painter().text(canvas.center(), Align2::CENTER_CENTER, message, semibold_font(15.0), TEXT_SECONDARY);
                     let sub = if connected && !supported { "Обновите хаб RadRust до версии с поддержкой топологии. Локальные данные появятся автоматически." } else if connected { "Клиенты сообщают свои маршруты и RTT. Обычно это занимает меньше секунды." } else { "Откройте топологию подключённой комнаты." };
                     ui.painter().text(canvas.center() + Vec2::new(0.0, 24.0), Align2::CENTER_CENTER, sub, regular_font(11.5), TEXT_MUTED);
@@ -414,6 +423,20 @@ impl RadRustApp {
                 ordered.sort_by_key(|n| (Some(&n.ip) != self_key.as_ref(), n.ip.parse::<u32>().unwrap_or(u32::MAX)));
                 let count = ordered.len();
                 let local_positions = radial_layout(count, canvas.width(), canvas.height(), 0.45);
+                if ui_state.auto_fit {
+                    let mut max_x = 1.0_f32;
+                    let mut max_up = 1.0_f32;
+                    let mut max_down = 1.0_f32;
+                    for (x, y) in &local_positions {
+                        max_x = max_x.max((*x - canvas.width() * 0.5).abs());
+                        max_up = max_up.max(canvas.height() * 0.45 - *y);
+                        max_down = max_down.max(*y - canvas.height() * 0.45);
+                    }
+                    let fit_x = (canvas.width() * 0.5 - 22.0) / (max_x + 26.0);
+                    let fit_y = ((canvas.height() * 0.45 - 22.0).min(canvas.height() * 0.55 - 22.0)) / (max_up.max(max_down) + 26.0);
+                    ui_state.zoom = fit_x.min(fit_y).clamp(0.12, 1.0);
+                    ui_state.pan = Vec2::ZERO;
+                }
                 let hub_world = Vec2::new(canvas.width() * 0.5, canvas.height() * 0.45);
                 let hub_screen = canvas.min + hub_world + ui_state.pan;
                 let to_screen = |p: (f32, f32)| -> Pos2 {
@@ -431,8 +454,9 @@ impl RadRustApp {
                 if let Some(p) = pointer {
                     let mut best = f32::INFINITY;
                     for (node, pos) in &node_positions {
+                        let base_r = if node.ip == self_ip.as_deref().unwrap_or("") { 21.0 } else { 18.0 };
                         let d = p.distance(*pos);
-                        if d <= 27.0 && d < best { best = d; hovered_node = Some(node.ip.clone()); }
+                        if d <= base_r * ui_state.zoom.clamp(0.30, 1.25) + 10.0 && d < best { best = d; hovered_node = Some(node.ip.clone()); }
                     }
                 }
                 let mut draws: Vec<EdgeDraw> = Vec::with_capacity(snapshot.edges.len());
@@ -477,18 +501,19 @@ impl RadRustApp {
                         ui_state.selection = None;
                     }
                 }
-                if canvas_response.double_clicked() { ui_state.zoom = 1.0; ui_state.pan = Vec2::ZERO; }
-                if canvas_response.dragged() { ui_state.pan += canvas_response.drag_delta(); }
+                if canvas_response.double_clicked() { ui_state.auto_fit = true; }
+                if canvas_response.dragged() { ui_state.pan += canvas_response.drag_delta(); ui_state.auto_fit = false; }
                 if canvas_response.hovered() {
                     let scroll = ui.input(|i| i.smooth_scroll_delta.y);
                     if scroll.abs() > 0.01 {
                         let old = ui_state.zoom;
-                        let new = (old * (1.0 + scroll * 0.0015)).clamp(0.65, 2.4);
+                        let new = (old * (1.0 + scroll * 0.0015)).clamp(0.12, 2.4);
                         if let Some(p) = pointer {
                             let rel = p - hub_screen;
                             ui_state.pan += rel - rel * (new / old);
                         }
                         ui_state.zoom = new;
+                        ui_state.auto_fit = false;
                     }
                 }
                 if hovered_node.is_some() || hovered_edge.is_some() { ctx.set_cursor_icon(if canvas_response.dragged() { CursorIcon::Grabbing } else { CursorIcon::PointingHand }); }
@@ -505,6 +530,10 @@ impl RadRustApp {
                 for draw in &draws {
                     let incident_node = focus_node_ref.is_none_or(|ip| draw.a == ip || draw.b == ip);
                     let incident_edge = focus_edge.as_ref().is_none_or(|(a, b)| (&draw.a == a && &draw.b == b) || (&draw.a == b && &draw.b == a));
+                    let self_incident_for_lod = draw.a == self_ip.as_deref().unwrap_or("") || draw.b == self_ip.as_deref().unwrap_or("");
+                    let dense_lod = count > 32 && ui_state.zoom < 0.58;
+                    let problem_edge = health.edge_severity(&draw.a, &draw.b).is_some_and(|severity| severity != HealthSeverity::Info);
+                    if dense_lod && !self_incident_for_lod && !problem_edge && !((focus_node.is_some() || focus_edge.is_some()) && incident_node && incident_edge) { continue; }
                     let focused = (focus_node.is_some() || focus_edge.is_some()) && incident_node && incident_edge;
                     let dimmed = (focus_node.is_some() || focus_edge.is_some()) && !focused;
                     let mut alpha = topology_state_alpha(draw.state);
@@ -562,7 +591,7 @@ impl RadRustApp {
                 for (node, pos) in &node_positions {
                     let is_self = self_ip.as_deref() == Some(node.ip.as_str());
                     let selected = matches!(&ui_state.selection, Some(TopologySelection::Node(ip)) if ip == &node.ip) || hovered_node.as_deref() == Some(node.ip.as_str());
-                    let radius = if is_self { 21.0 } else { 18.0 };
+                    let radius = (if is_self { 21.0 } else { 18.0 }) * ui_state.zoom.clamp(0.30, 1.25);
                     let dim = (focus_node.is_some() && focus_node.as_deref() != Some(node.ip.as_str())) || (focus_edge.is_some() && !draws.iter().any(|d| (d.a == node.ip || d.b == node.ip) && focus_edge.as_ref().is_some_and(|(a,b)| (&d.a==a && &d.b==b)||(&d.a==b && &d.b==a))));
                     let node_alpha = if dim { 0.42 } else { 1.0 } * if live_visual { 1.0 } else { 0.55 };
                     if selected {
@@ -571,7 +600,7 @@ impl RadRustApp {
                     }
                     painter.circle_filled(*pos, radius, with_alpha(if is_self { ACCENT } else { SURFACE_HOVER }, node_alpha));
                     if !is_self { painter.circle_stroke(*pos, radius, Stroke::new(1.0_f32, with_alpha(BORDER_CONTROL, 0.55 * node_alpha))); }
-                    painter.text(*pos, Align2::CENTER_CENTER, topo_initials(&node.name), semibold_font(if is_self { 11.5 } else { 10.5 }), with_alpha(Color32::WHITE, node_alpha));
+                    if radius >= 8.5 { painter.text(*pos, Align2::CENTER_CENTER, topo_initials(&node.name), semibold_font(if is_self { 11.5 } else { 10.5 }), with_alpha(Color32::WHITE, node_alpha)); }
                     if let Some(severity) = health.node_severity(&node.ip) {
                         if severity != HealthSeverity::Info {
                             let badge_pos = *pos + Vec2::new(-radius * 0.72, -radius * 0.72);
@@ -583,7 +612,7 @@ impl RadRustApp {
                     let dot = *pos + Vec2::new(radius * 0.72, radius * 0.72);
                     painter.circle_filled(dot, 4.3, SURFACE_INPUT);
                     painter.circle_filled(dot, 3.0, with_alpha(if node.telemetry { SUCCESS } else { TOPO_UNKNOWN }, node_alpha));
-                    let show_label = count <= 16 || is_self || selected;
+                    let show_label = (count <= 40 && ui_state.zoom >= 0.58) || selected || (is_self && ui_state.zoom >= 0.42);
                     if show_label {
                         let mut label = topo_truncate(&node.name, if count <= 12 { 18 } else { 12 });
                         if is_self { label.push_str(" · вы"); }
@@ -661,7 +690,7 @@ impl RadRustApp {
                         cp.galley(Pos2::new(card.left() + 14.0, card.top() + 29.0), galley, TEXT_SECONDARY);
                         if resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(format!("{}: {}\n{}", severity_word(finding.severity), finding.title, finding.detail)).clicked() {
                             if let Some((a, b)) = &finding.edge { ui_state.selection = Some(TopologySelection::Edge(a.clone(), b.clone())); }
-                            else if let Some(ip) = finding.clients.iter().find(|value| value.parse::<std::net::Ipv4Addr>().is_ok()) { ui_state.selection = Some(TopologySelection::Node(ip.clone())); }
+                            else if let Some(ip) = finding.target_node_ips().into_iter().next() { ui_state.selection = Some(TopologySelection::Node(ip)); }
                             ui_state.health_panel_open = true;
                         }
                     }
@@ -694,19 +723,18 @@ impl RadRustApp {
                             let audit_resp = ui.interact(audit_rect, Id::new("topo_audit_all"), Sense::click());
                             let audit_color = if ui_state.audit.active { WARNING } else { ACCENT_TEXT };
                             ipaint.rect_filled(audit_rect, CornerRadius::same(RADIUS_SMALL), if audit_resp.hovered() || ui_state.audit.active { SURFACE_HOVER } else { SURFACE_INPUT });
-                            let audit_label = if ui_state.audit.active { format!("Проверка {} / {} · Стоп", ui_state.audit.completed_peers, ui_state.audit.total_peers) } else { "Проверить все связи".to_string() };
+                            let audit_label = if ui_state.audit.active && ui_state.audit.stopping { "Останавливаем…".to_string() } else if ui_state.audit.active { format!("Проверка {} / {} · Стоп", ui_state.audit.completed_peers, ui_state.audit.total_peers) } else { "Проверить все связи".to_string() };
                             ipaint.text(audit_rect.center(), Align2::CENTER_CENTER, audit_label, semibold_font(10.5), audit_color);
                             if audit_resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Активно проверить Ping (4 запроса) и пересылку (3 эха) до каждого участника. До 4 участников одновременно; связи между другими клиентами остаются пассивными.").clicked() {
                                 if ui_state.audit.active {
-                                    ui_state.audit.active = false;
-                                    ui_state.audit.in_flight.clear();
-                                } else {
+                                ui_state.audit.stopping = true;
+                            } else {
                                     let mut stages = std::collections::HashMap::new();
                                     for participant in &snapshot.nodes {
                                         if Some(participant.ip.as_str()) != self_ip.as_deref() { stages.insert(participant.ip.clone(), 0u8); }
                                     }
                                     let total = stages.len();
-                                    ui_state.audit = AuditState { active: total > 0, stages, in_flight: std::collections::HashMap::new(), completed_peers: 0, total_peers: total };
+                                    ui_state.audit = AuditState { active: total > 0, stages, in_flight: std::collections::HashMap::new(), stopping: false, completed_peers: 0, total_peers: total };
                                 }
                                 ctx.request_repaint();
                             }
@@ -715,15 +743,23 @@ impl RadRustApp {
                             let port_response = ui.put(input_rect, egui::TextEdit::singleline(&mut ui_state.port_input).desired_width(52.0).font(FontId::monospace(11.5)).horizontal_align(egui::Align::Center).char_limit(5));
                             if !ui_state.port_input.is_empty() && !ui_state.port_input.chars().all(|c| c.is_ascii_digit()) { ui_state.port_input.retain(|c| c.is_ascii_digit()); }
                             let port_response = port_response.on_hover_text("Один TCP-порт на выбранном клиенте (1–65535). Например 25565 для Minecraft Java. UDP-порты так не проверяются.");
-                            if port_response.changed() { ui_state.port = None; }
+                            if port_response.changed() {
+                                ui_state.port = None;
+                                ui_state.port_error = match ui_state.port_input.parse::<u16>() {
+                                    Ok(port) if port > 0 => None,
+                                    _ => Some("Введите TCP-порт от 1 до 65535".to_string()),
+                                };
+                            }
                             let go_rect = Rect::from_min_size(Pos2::new(inspector.right() - 114.0, inspector.top() + 7.0), Vec2::new(98.0, 28.0));
                             let go_resp = ui.interact(go_rect, Id::new("topo_port_go"), Sense::click());
                             ipaint.rect_filled(go_rect, CornerRadius::same(RADIUS_SMALL), if go_resp.hovered() { SURFACE_HOVER } else { SURFACE_INPUT });
                             ipaint.text(go_rect.center(), Align2::CENTER_CENTER, "Проверить TCP", semibold_font(10.5), ACCENT_TEXT);
                             if go_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                                if let Ok(port) = ui_state.port_input.parse::<u16>() {
-                                    if port > 0 {
-                                        let request_id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1).max(1);
+                                let parsed_port = ui_state.port_input.parse::<u16>().ok().filter(|port| *port > 0);
+                                ui_state.port_error = if parsed_port.is_none() { Some("Введите TCP-порт от 1 до 65535".to_string()) } else { None };
+                                if let Some(port) = parsed_port {
+                                    {
+                                        let request_id = u64::from_le_bytes(radrust::util::random_bytes::<8>()).max(1);
                                         let room_live = live_snapshot.as_ref();
                                         let health_supported = room_live.is_some_and(|live| live.health_supported);
                                         let (listener, listener_done) = if health_supported { (None, false) } else { (Some(PortListenerState::Unknown), true) };
@@ -816,7 +852,7 @@ impl RadRustApp {
                     }
                 }
                 let related: Vec<&Finding> = match &detail {
-                    Some(TopologySelection::Node(ip)) => health.findings.iter().filter(|f| f.clients.iter().any(|c| c == ip)).collect(),
+                    Some(TopologySelection::Node(ip)) => health.findings.iter().filter(|f| f.target_node_ips().iter().any(|c| c == ip)).collect(),
                     Some(TopologySelection::Edge(a, b)) => health.findings.iter().filter(|f| f.edge.as_ref().is_some_and(|(x, y)| (x == a && y == b) || (x == b && y == a))).collect(),
                     None => Vec::new(),
                 };
@@ -827,6 +863,9 @@ impl RadRustApp {
                     evidence_y += 18.0;
                 }
                 if related.is_empty() {
+                    if ui_state.port.is_none() && ui_state.port_error.is_some() {
+                        if let Some(message) = &ui_state.port_error { ipaint.text(Pos2::new(left, evidence_y), Align2::LEFT_CENTER, message, regular_font(10.8), DANGER); }
+                    }
                     if let (Some(TopologySelection::Node(ip)), Some(probe)) = (&detail, ui_state.port.as_ref()) {
                         if probe.peer_ip == *ip {
                             let status = if probe.listener_done && probe.tcp.is_some() {
@@ -863,24 +902,24 @@ impl RadRustApp {
 impl RadRustApp {
     fn drive_health_audit(&self, room_id: &str, audit: &mut AuditState, snapshot: &Snapshot) {
         if !audit.active { return; }
-        for (peer, (kind, sent_at)) in audit.in_flight.clone() {
+        for (peer, (kind, sent_at, issued_at_ms)) in audit.in_flight.clone() {
             let Some(view) = snapshot.peers.iter().find(|p| p.ip == peer) else {
                 audit.in_flight.remove(&peer);
                 if let Some(stage) = audit.stages.get_mut(&peer) { if *stage < 2 { *stage = 2; audit.completed_peers += 1; } }
                 continue;
             };
-            let terminal = view.diagnostic.as_ref().filter(|d| d.kind == kind).and_then(|d| match d.phase {
+            let terminal = view.diagnostic.as_ref().filter(|d| d.kind == kind && d.started_at_ms >= issued_at_ms).and_then(|d| match d.phase {
                 radrust::diagnostics::DiagnosticPhase::Running => None,
                 phase => Some(phase),
             });
             if let Some(phase) = terminal {
                 audit.in_flight.remove(&peer);
-                if kind == DiagnosticKind::Ping && phase != radrust::diagnostics::DiagnosticPhase::Cancelled {
+                if kind == DiagnosticKind::Ping && phase != radrust::diagnostics::DiagnosticPhase::Cancelled && !audit.stopping {
                     audit.stages.insert(peer, 1);
                 } else if let Some(stage) = audit.stages.get_mut(&peer) {
                     if *stage < 2 { *stage = 2; audit.completed_peers += 1; }
                 }
-            } else if sent_at.elapsed() > Duration::from_secs(9) {
+            } else if sent_at.elapsed() > Duration::from_secs(9) && !view.diagnostic.as_ref().is_some_and(|d| d.kind == kind && d.phase == radrust::diagnostics::DiagnosticPhase::Running) {
                 audit.in_flight.remove(&peer);
                 if let Some(stage) = audit.stages.get_mut(&peer) { if *stage < 2 { *stage = 2; audit.completed_peers += 1; } }
                 let _ = view;
@@ -889,6 +928,7 @@ impl RadRustApp {
         let mut peers: Vec<String> = audit.stages.keys().cloned().collect();
         peers.sort();
         for peer in peers {
+            if audit.stopping { break; }
             if audit.in_flight.len() >= 4 { break; }
             let stage = audit.stages.get(&peer).copied().unwrap_or(2);
             if stage >= 2 || audit.in_flight.contains_key(&peer) { continue; }
@@ -897,13 +937,17 @@ impl RadRustApp {
             if manual_running { continue; }
             if peer.parse::<std::net::Ipv4Addr>().is_ok() {
                 self.backend.send(BackendCmd::RunDiagnostic { id: room_id.to_string(), peer_ip: peer.clone(), kind });
-                audit.in_flight.insert(peer, (kind, Instant::now()));
+                let issued_at_ms = radrust::util::now_ms();
+                audit.in_flight.insert(peer, (kind, Instant::now(), issued_at_ms));
             } else if let Some(stage) = audit.stages.get_mut(&peer) {
                 *stage = 2;
                 audit.completed_peers += 1;
             }
         }
-        if audit.stages.values().all(|stage| *stage >= 2) && audit.in_flight.is_empty() {
+        if audit.stopping && audit.in_flight.is_empty() {
+            audit.active = false;
+            audit.stopping = false;
+        } else if !audit.stopping && audit.stages.values().all(|stage| *stage >= 2) && audit.in_flight.is_empty() {
             audit.active = false;
         }
     }

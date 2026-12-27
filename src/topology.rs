@@ -337,11 +337,10 @@ impl TopologyAggregator {
                     route: row.route,
                     latency_ms,
                     jitter_ms,
-                    loss_percent: row
-                        .latency_ms
-                        .and(row.loss_percent)
-                        .filter(|value| *value <= 100),
-                    consecutive_misses: row.latency_ms.and(row.consecutive_misses),
+                    // Health counters describe the current route even when the last RTT
+                    // has already expired; do not gate them on raw latency_ms.
+                    loss_percent: row.loss_percent.filter(|value| *value <= 100),
+                    consecutive_misses: row.consecutive_misses,
                     p2p_attempts: row.p2p_attempts.filter(|value| *value <= 1_000_000),
                 },
             );
@@ -480,8 +479,6 @@ pub fn radial_layout(
         radius *= 0.62;
     }
     if rings.len() == 1 {
-        // Small rooms look lived-in when nodes use the canvas: grow gently with
-        // participant count instead of clustering tightly around the hub.
         let fill = (0.58 + 0.04 * count as f32).min(0.86);
         let r = max_radius * fill;
         let start = -std::f32::consts::FRAC_PI_2;
@@ -492,9 +489,34 @@ pub fn radial_layout(
             })
             .collect();
     }
+    let inward_min = (0..rings.len()).fold(max_radius, |r, _| r * 0.62).max(0.1);
+    let overflow = rings.len() > 2 && inward_min < 58.0;
+    let (counts, radii): (Vec<usize>, Vec<f32>) = if overflow {
+        let mut counts = Vec::new();
+        let mut radii = Vec::new();
+        let mut remaining = count;
+        let mut ring_radius = 84.0_f32;
+        while remaining > 0 {
+            let capacity =
+                (((2.0 * std::f32::consts::PI * ring_radius) / 66.0).floor() as usize).max(1);
+            let take = remaining.min(capacity);
+            counts.push(take);
+            radii.push(ring_radius);
+            remaining -= take;
+            ring_radius += 68.0;
+        }
+        (counts, radii)
+    } else {
+        let mut radii = Vec::new();
+        let mut r = max_radius;
+        for _ in &rings {
+            radii.push(r);
+            r *= 0.62;
+        }
+        (rings, radii)
+    };
     let mut points = Vec::with_capacity(count);
-    let mut ring_radius = max_radius;
-    for ring_count in rings {
+    for (ring_count, ring_radius) in counts.into_iter().zip(radii) {
         for index in 0..ring_count {
             let angle = -std::f32::consts::FRAC_PI_2
                 + std::f32::consts::TAU * index as f32 / ring_count as f32;
@@ -503,11 +525,9 @@ pub fn radial_layout(
                 cy + ring_radius * angle.sin(),
             ));
         }
-        ring_radius *= 0.62;
     }
     points
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -840,6 +860,75 @@ mod tests {
                 for j in i + 1..a.len() {
                     let d = ((a[i].0 - a[j].0).powi(2) + (a[i].1 - a[j].1).powi(2)).sqrt();
                     assert!(d >= 24.0, "nodes {i}/{j} too close ({d}) at count {count}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn health_counters_are_independent_of_expired_rtt_and_validated() {
+        let t = Instant::now();
+        let roster = roster(3, true);
+        let mut agg = TopologyAggregator::new();
+        let mut missing_rtt = row(2, TopologyRoute::Relay, None);
+        missing_rtt.loss_percent = Some(40);
+        missing_rtt.consecutive_misses = Some(3);
+        missing_rtt.p2p_attempts = Some(2);
+        assert!(agg.accept_report_with_health(
+            ip(1),
+            1,
+            &[missing_rtt],
+            &roster,
+            t,
+            Some(true),
+            Some(false)
+        ));
+        let snap = agg.snapshot(&roster, t, 1, 1);
+        let sample = snap
+            .edge(&ip(1).to_string(), &ip(2).to_string())
+            .unwrap()
+            .a_to_b
+            .as_ref()
+            .unwrap();
+        assert_eq!(sample.latency_ms, None);
+        assert_eq!(sample.loss_percent, Some(40));
+        assert_eq!(sample.consecutive_misses, Some(3));
+        assert_eq!(
+            snap.node(&ip(1).to_string()).unwrap().wintun_ready,
+            Some(false)
+        );
+        let mut bad = row(1, TopologyRoute::Relay, None);
+        bad.loss_percent = Some(200);
+        assert!(agg.accept_report(ip(2), 1, &[bad], &roster, t));
+        assert_eq!(
+            agg.snapshot(&roster, t, 2, 2)
+                .edge(&ip(1).to_string(), &ip(2).to_string())
+                .unwrap()
+                .b_to_a
+                .as_ref()
+                .unwrap()
+                .loss_percent,
+            None
+        );
+    }
+
+    #[test]
+    fn large_world_layout_keeps_nodes_away_from_hub_and_each_other() {
+        for count in [80usize, 253, 4096] {
+            let points = radial_layout(count, 860.0, 520.0, 0.46);
+            assert_eq!(points.len(), count);
+            let hub = (430.0_f32, 520.0 * 0.46);
+            for (i, p) in points.iter().enumerate() {
+                assert!(p.0.is_finite() && p.1.is_finite());
+                let r = (p.0 - hub.0).hypot(p.1 - hub.1);
+                assert!(r > 60.0, "count {count} index {i} radius {r}");
+                if count <= 253 {
+                    for q in points.iter().skip(i + 1) {
+                        assert!(
+                            (p.0 - q.0).hypot(p.1 - q.1) >= 50.0,
+                            "overlapping nodes in count {count}"
+                        );
+                    }
                 }
             }
         }

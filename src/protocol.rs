@@ -37,6 +37,9 @@ pub enum ClientControl {
         /// Opt-in for ephemeral topology telemetry. Old hubs ignore the field.
         #[serde(default)]
         topology_v1: bool,
+        /// v0.5 viewer accepts chunked topology snapshots (never sent to legacy viewers).
+        #[serde(default)]
+        topology_chunked_v1: bool,
         /// v0.4 health metadata and explicit TCP port requests. Old hubs ignore it.
         #[serde(default)]
         health_v1: bool,
@@ -104,6 +107,9 @@ pub enum ServerControl {
         /// Hub routes health_v1 port checks and understands v0.4 health fields.
         #[serde(default)]
         health_v1: bool,
+        /// Hub can send chunked snapshots to this viewer when topology_chunked_v1 was offered.
+        #[serde(default)]
+        topology_chunked_v1: bool,
     },
     RegisterError {
         code: String,
@@ -136,6 +142,20 @@ pub enum ServerControl {
     /// Aggregated ephemeral topology, delivered only to active viewers.
     TopologySnapshot {
         snapshot: TopologySnapshot,
+    },
+    /// One bounded base64 chunk of a JSON snapshot. Only chunk-capable viewers receive these.
+    TopologySnapshotChunk {
+        transfer_id: u64,
+        revision: u64,
+        generated_at_ms: u64,
+        index: u32,
+        total: u32,
+        total_bytes: u32,
+        data: String,
+    },
+    /// The hub could not prepare a safe snapshot; the viewer keeps its control connection.
+    TopologyTransferError {
+        message: String,
     },
     /// Hub -> target: inspect one local TCP port for another participant.
     PortCheckRequest {

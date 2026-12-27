@@ -66,11 +66,30 @@ pub struct Finding {
     /// Observed values and uncertainty, never a definite external diagnosis.
     pub detail: String,
     pub suggestions: Vec<&'static str>,
+    /// Display labels for people; never used for node lookup.
     pub clients: Vec<String>,
     pub edge: Option<(String, String)>,
 }
 
 impl Finding {
+    /// Authoritative IPv4 targets are derived from typed finding IDs, never from display names.
+    pub fn target_node_ips(&self) -> Vec<String> {
+        if let Some((a, b)) = &self.edge {
+            return vec![a.clone(), b.clone()];
+        }
+        let parts: Vec<&str> = self.id.split(':').collect();
+        match parts.first().copied() {
+            Some("node") | Some("port")
+                if parts.len() >= 2 && parts[1].parse::<std::net::Ipv4Addr>().is_ok() =>
+            {
+                vec![parts[1].to_string()]
+            }
+            Some("diag") if parts.len() >= 3 && parts[2].parse::<std::net::Ipv4Addr>().is_ok() => {
+                vec![parts[2].to_string()]
+            }
+            _ => Vec::new(),
+        }
+    }
     pub fn is_problem(&self) -> bool {
         self.severity != HealthSeverity::Info
     }
@@ -114,7 +133,7 @@ impl HealthReport {
     pub fn node_severity(&self, ip: &str) -> Option<HealthSeverity> {
         self.findings
             .iter()
-            .filter(|f| f.clients.iter().any(|c| c == ip))
+            .filter(|f| f.target_node_ips().iter().any(|c| c == ip))
             .map(|f| f.severity)
             .min()
     }
@@ -363,7 +382,8 @@ fn evaluate_sample(
     } else {
         "прямой P2P"
     };
-    if let Some(ms) = sample.latency_ms {
+    let no_reply = sample.consecutive_misses.unwrap_or(0) >= 3;
+    if let Some(ms) = sample.latency_ms.filter(|_| !no_reply) {
         if ms > RTT_POOR_MS {
             let code = if relay {
                 FindingCode::RttPoorRelay
@@ -389,7 +409,7 @@ fn evaluate_sample(
                 suggestions: vec!["Проверьте стабильность канала и загрузку на концах.", "Сравните Ping и пересылку с других клиентов."], clients: clients.clone(), edge: pair.clone(),
             });
         }
-    } else if sample.consecutive_misses.unwrap_or(0) >= 3 {
+    } else if no_reply {
         findings.push(Finding {
             id: format!("{base}:rtt_no_reply"), code: FindingCode::RttNoReply, severity: HealthSeverity::Error,
             title: format!("Ping/RTT не отвечает: {from_name} → {to_name}"),
