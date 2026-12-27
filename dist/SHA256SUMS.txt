@@ -1,3 +1,3 @@
-f62af068e0bc730ad909c4179378e4b1313a342d3336e3a0635f3018bed9272b *radrust.exe
-ca1afce8a1ae14229e80dad01959dd1cb6aebe9db8c6a6f558147362cf1bd87a *radrust-hub-linux-x64
-55e60a232a28b11640776345f03ae918303b8dfc47eb319e2cc0992d0d129219 *radrust-hub-linux-x64.tar.gz
+4b7be6cd826208252e6918ae620378734dca1480cdd00c53b91fd0450626b305 *radrust.exe
+af1a26f92e36b5bec3aae23bf8991a864ac65fc091d9bf95b273f5d9a883d355 *radrust-hub-linux-x64
+undefined *radrust-hub-linux-x64.tar.gz
