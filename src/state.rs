@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -188,6 +189,7 @@ struct Inner {
     invite_token: String,
     state_dir: PathBuf,
     topology_watch: AtomicBool,
+    port_pending: std::sync::Mutex<HashMap<u64, (String, std::time::Instant)>>,
 }
 
 impl ClientState {
@@ -236,6 +238,7 @@ impl ClientState {
                 invite_token: profile.invite.clone(),
                 state_dir: state_dir.to_path_buf(),
                 topology_watch: AtomicBool::new(false),
+                port_pending: std::sync::Mutex::new(HashMap::new()),
             }),
         };
         (state, cmd_rx)
@@ -596,11 +599,33 @@ impl ClientState {
         self.inner
             .commands
             .send(ClientCommand::CheckPort {
-                to_ip,
+                to_ip: to_ip.clone(),
                 request_id,
                 port,
             })
-            .map_err(|_| "VPN-клиент уже остановлен".to_string())
+            .map_err(|_| "VPN-клиент уже остановлен".to_string())?;
+        let mut pending = self
+            .inner
+            .port_pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let now = std::time::Instant::now();
+        pending.retain(|_, (_, issued)| {
+            now.duration_since(*issued) <= std::time::Duration::from_secs(5)
+        });
+        while pending.len() >= 64 {
+            if let Some(oldest) = pending
+                .iter()
+                .min_by_key(|(_, (_, issued))| *issued)
+                .map(|(id, _)| *id)
+            {
+                pending.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+        pending.insert(request_id, (to_ip, now));
+        Ok(())
     }
 
     pub async fn record_port_check_result(
@@ -609,6 +634,18 @@ impl ClientState {
         request_id: u64,
         listener: PortListenerState,
     ) {
+        let accepted = {
+            let mut pending = self
+                .inner
+                .port_pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            matches!(pending.get(&request_id), Some((target, issued)) if target == &from_ip && issued.elapsed() <= std::time::Duration::from_secs(5))
+                && pending.remove(&request_id).is_some()
+        };
+        if !accepted {
+            return;
+        }
         self.mutate(|s| {
             s.port_check_results.push(PortCheckResult {
                 from_ip,
@@ -632,6 +669,11 @@ impl ClientState {
         guard.health_supported = false;
         guard.topology_transfer_error = None;
         guard.port_check_results.clear();
+        self.inner
+            .port_pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         for peer in &mut guard.peers {
             peer.diagnostic = None;
             peer.ping_diagnostic = None;
@@ -909,8 +951,27 @@ mod tests {
             .await;
         state.set_health_supported(true).await;
         state
+            .request_port_check("10.66.0.2".into(), 7, 25565)
+            .unwrap();
+        state
+            .record_port_check_result("10.66.0.3".into(), 7, PortListenerState::Any)
+            .await;
+        assert!(
+            state.snapshot().await.port_check_results.is_empty(),
+            "spoofed sender must be ignored"
+        );
+        state
             .record_port_check_result("10.66.0.2".into(), 7, PortListenerState::Any)
             .await;
+        assert_eq!(state.snapshot().await.port_check_results.len(), 1);
+        state
+            .record_port_check_result("10.66.0.2".into(), 7, PortListenerState::Any)
+            .await;
+        assert_eq!(
+            state.snapshot().await.port_check_results.len(),
+            1,
+            "reply is one-shot"
+        );
         state.clear_ephemeral_session().await;
         let snap = state.snapshot().await;
         assert!(!snap.health_supported && snap.port_check_results.is_empty());

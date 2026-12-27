@@ -13,7 +13,7 @@
 | AUD-008 | Исправлено статически | поздний listener reply принимается до TTL5с, provisional Unknown пересчитывается; отдельных тестов поздно/после TTL нет. |
 | AUD-009 | Исправлено | inline ошибка для пусто/0/>65535, random request_id; UI-валидация не покрыта отдельным тестом. |
 | AUD-010 | Исправлено | target_node_ips из структурированного ID; имя больше не используется для подсветки/инспектора. |
-| AUD-011 | Исправлено статически | outstanding map (requester,target,id), TTL5с, лимиты16/2048, one-shot удаление, health target filter. Нет нового интеграционного QUIC-теста подмены ответа. |
+| AUD-011 | Исправлено, покрыто unit | outstanding map (requester,target,id), TTL5с, лимиты16/2048, one-shot удаление, health target filter. Добавлен клиентский pending-реестр target/TTL/one-shot и регрессионный тест отклонения чужого IP без расхода ожидания. Полного интеграционного QUIC-теста подмены по-прежнему нет. |
 | AUD-012 | Исправлено и покрыто unit | clear_ephemeral_session в Disconnected и Err, очистка diagnostics/probe/caps/port. |
 | AUD-013 | Исправлено в v0.5.1 | Локальные bin/linux-x64/radrust-hub, dist ELF и tar.gz заменены официальными v0.5.0 CI-артефактами, SHA256SUMS и dist/README обновлены; файлы проверяются манифестами. |
 | AUD-014 | Частично митигировано | auto-fit, adaptive nodes/labels, dense LOD (self/problem/focus edges), меньше рисуемых рёбер. Полный кэш геометрии/HealthReport и delta-протокол не реализованы; сервер всё ещё O(N²) и строит полный JSON. |
