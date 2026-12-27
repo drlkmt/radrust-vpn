@@ -40,9 +40,9 @@ pub struct PeerView {
     /// Recent RTT samples (oldest -> newest) for the connection-quality sparkline.
     #[serde(default)]
     pub latency_history: Vec<u16>,
-    /// Recent background RTT probe outcomes, oldest -> newest: 1 reply, 0 timeout.
+    /// Recent background RTT probe outcomes with their measured route.
     #[serde(default)]
-    pub probe_outcomes: Vec<u8>,
+    pub probe_outcomes: Vec<ProbeOutcome>,
     /// Outgoing direct-P2P attempts already made in the current retry series.
     #[serde(default)]
     pub p2p_attempts: u32,
@@ -57,6 +57,37 @@ pub struct PeerView {
     /// Never persisted in client profiles; omitted from JSON while absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diagnostic: Option<PeerDiagnostic>,
+    /// Last completed batch/manual diagnostic per kind; both survive audit phases.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ping_diagnostic: Option<PeerDiagnostic>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forwarding_diagnostic: Option<PeerDiagnostic>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct ProbeOutcome {
+    #[serde(default)]
+    pub route: Option<TopologyRoute>,
+    pub replied: bool,
+}
+
+/// Keep up to 24 latest outcomes per measured route; other route history is preserved.
+fn trim_probe_outcomes(outcomes: &mut Vec<ProbeOutcome>, route: Option<TopologyRoute>) {
+    let count = outcomes
+        .iter()
+        .filter(|outcome| outcome.route == route)
+        .count();
+    if count > 24 {
+        let mut remove = count - 24;
+        outcomes.retain(|outcome| {
+            if outcome.route == route && remove > 0 {
+                remove -= 1;
+                false
+            } else {
+                true
+            }
+        });
+    }
 }
 
 fn default_peer_mode() -> String {
@@ -103,6 +134,9 @@ pub struct Snapshot {
     /// Whether the current hub negotiated health_v1 (v0.4 port diagnostics).
     #[serde(default)]
     pub health_supported: bool,
+    /// User-facing error for a failed chunked topology transfer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topology_transfer_error: Option<String>,
     /// Ephemeral replies to explicit TCP port checks while the graph is open.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub port_check_results: Vec<PortCheckResult>,
@@ -191,6 +225,7 @@ impl ClientState {
             topology: None,
             topology_supported: false,
             health_supported: false,
+            topology_transfer_error: None,
             port_check_results: Vec::new(),
         };
         let state = Self {
@@ -339,6 +374,10 @@ impl ClientState {
                     p2p_attempts: 0,
                     p2p_next_retry_at_ms: None,
                     diagnostic: None,
+
+                    ping_diagnostic: None,
+
+                    forwarding_diagnostic: None,
                 },
             })
             .collect();
@@ -368,6 +407,10 @@ impl ClientState {
                     p2p_attempts: 0,
                     p2p_next_retry_at_ms: None,
                     diagnostic: None,
+
+                    ping_diagnostic: None,
+
+                    forwarding_diagnostic: None,
                 };
             } else {
                 existing.name = peer.name;
@@ -385,6 +428,10 @@ impl ClientState {
                 p2p_attempts: 0,
                 p2p_next_retry_at_ms: None,
                 diagnostic: None,
+
+                ping_diagnostic: None,
+
+                forwarding_diagnostic: None,
             });
         }
         guard
@@ -450,6 +497,21 @@ impl ClientState {
         if peer.diagnostic == diagnostic {
             return false;
         }
+        if diagnostic.is_none() {
+            peer.ping_diagnostic = None;
+            peer.forwarding_diagnostic = None;
+        } else if let Some(result) = &diagnostic {
+            if result.phase != crate::diagnostics::DiagnosticPhase::Running {
+                match result.kind {
+                    crate::diagnostics::DiagnosticKind::Ping => {
+                        peer.ping_diagnostic = Some(result.clone())
+                    }
+                    crate::diagnostics::DiagnosticKind::Forwarding => {
+                        peer.forwarding_diagnostic = Some(result.clone())
+                    }
+                }
+            }
+        }
         peer.diagnostic = diagnostic;
         guard.updated_at_ms = now_ms();
         true
@@ -468,11 +530,11 @@ impl ClientState {
         if let Some(peer) = guard.peers.iter_mut().find(|p| p.ip == ip) {
             peer.latency_ms = Some(latency_ms);
             peer.latency_route = route;
-            peer.probe_outcomes.push(1);
-            let excess = peer.probe_outcomes.len().saturating_sub(24);
-            if excess > 0 {
-                peer.probe_outcomes.drain(0..excess);
-            }
+            peer.probe_outcomes.push(ProbeOutcome {
+                route,
+                replied: true,
+            });
+            trim_probe_outcomes(&mut peer.probe_outcomes, route);
             peer.latency_history
                 .push(latency_ms.min(u16::MAX as u32) as u16);
             let excess = peer.latency_history.len().saturating_sub(24);
@@ -484,14 +546,14 @@ impl ClientState {
     }
 
     /// Record one timed-out background probe without touching diagnostic results.
-    pub async fn record_peer_probe_miss(&self, ip: &str) {
+    pub async fn record_peer_probe_miss(&self, ip: &str, route: TopologyRoute) {
         self.mutate(|s| {
             if let Some(peer) = s.peers.iter_mut().find(|peer| peer.ip == ip) {
-                peer.probe_outcomes.push(0);
-                if peer.probe_outcomes.len() > 24 {
-                    let excess = peer.probe_outcomes.len() - 24;
-                    peer.probe_outcomes.drain(0..excess);
-                }
+                peer.probe_outcomes.push(ProbeOutcome {
+                    route: Some(route),
+                    replied: false,
+                });
+                trim_probe_outcomes(&mut peer.probe_outcomes, Some(route));
             }
         })
         .await;
@@ -560,6 +622,27 @@ impl ClientState {
             }
         })
         .await;
+    }
+
+    /// Drop all ephemeral session diagnostics/caches on every session ending.
+    pub async fn clear_ephemeral_session(&self) {
+        let mut guard = self.inner.snapshot.write().await;
+        guard.topology = None;
+        guard.topology_supported = false;
+        guard.health_supported = false;
+        guard.topology_transfer_error = None;
+        guard.port_check_results.clear();
+        for peer in &mut guard.peers {
+            peer.diagnostic = None;
+            peer.ping_diagnostic = None;
+            peer.forwarding_diagnostic = None;
+            peer.probe_outcomes.clear();
+        }
+        guard.updated_at_ms = now_ms();
+    }
+
+    pub async fn set_topology_transfer_error(&self, error: Option<String>) {
+        self.mutate(|s| s.topology_transfer_error = error).await;
     }
 
     pub async fn set_topology_supported(&self, supported: bool) {
@@ -764,5 +847,77 @@ mod tests {
         state.set_peer_diagnostic("10.66.0.2", Some(finished)).await;
         state.set_peers(vec![peer(200)]).await;
         assert_eq!(state.snapshot().await.peers[0].diagnostic, None);
+    }
+
+    #[tokio::test]
+    async fn probe_windows_are_route_scoped_and_both_diagnostics_survive() {
+        let invite = invite();
+        let (state, _commands) = ClientState::new(&profile(), &invite, Path::new("."));
+        let mut peer = PeerInfo {
+            ip: "10.66.0.2".into(),
+            name: "Peer".into(),
+            connected_at_ms: 10,
+            p2p_addr: None,
+            p2p_pubkey: None,
+            p2p_cert_der: None,
+        };
+        state.upsert_peer(peer.clone()).await;
+        for _ in 0..5 {
+            state
+                .record_peer_probe_miss("10.66.0.2", TopologyRoute::Relay)
+                .await;
+        }
+        state
+            .record_peer_latency("10.66.0.2", 12, Some(TopologyRoute::Direct))
+            .await;
+        let view = state.snapshot().await.peers.remove(0);
+        assert_eq!(
+            view.probe_outcomes
+                .iter()
+                .filter(|o| o.route == Some(TopologyRoute::Relay) && !o.replied)
+                .count(),
+            5
+        );
+        assert_eq!(
+            view.probe_outcomes
+                .iter()
+                .filter(|o| o.route == Some(TopologyRoute::Direct) && o.replied)
+                .count(),
+            1
+        );
+        for kind in [DiagnosticKind::Ping, DiagnosticKind::Forwarding] {
+            let samples = crate::diagnostics::DiagnosticSamples::new(kind);
+            let mut result = samples.running(1);
+            result.phase = if kind == DiagnosticKind::Ping {
+                crate::diagnostics::DiagnosticPhase::Failed
+            } else {
+                crate::diagnostics::DiagnosticPhase::Passed
+            };
+            state.set_peer_diagnostic("10.66.0.2", Some(result)).await;
+        }
+        let view = state.snapshot().await.peers.remove(0);
+        assert_eq!(
+            view.ping_diagnostic.as_ref().unwrap().phase,
+            crate::diagnostics::DiagnosticPhase::Failed
+        );
+        assert_eq!(
+            view.forwarding_diagnostic.as_ref().unwrap().phase,
+            crate::diagnostics::DiagnosticPhase::Passed
+        );
+        state
+            .mark_connected("10.66.0.1", 16, 1200, "Hub", false)
+            .await;
+        state.set_health_supported(true).await;
+        state
+            .record_port_check_result("10.66.0.2".into(), 7, PortListenerState::Any)
+            .await;
+        state.clear_ephemeral_session().await;
+        let snap = state.snapshot().await;
+        assert!(!snap.health_supported && snap.port_check_results.is_empty());
+        assert!(snap.peers.iter().all(|p| p.diagnostic.is_none()
+            && p.ping_diagnostic.is_none()
+            && p.probe_outcomes.is_empty()));
+        peer.connected_at_ms += 1;
+        state.upsert_peer(peer).await;
     }
 }

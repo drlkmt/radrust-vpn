@@ -5,6 +5,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use base64::Engine as _;
 use quinn::{Connection, Endpoint, SendStream, VarInt};
 use subtle::ConstantTimeEq as _;
 use tokio::sync::mpsc::{self, Receiver, Sender};
@@ -24,7 +26,9 @@ const REGISTER_TIMEOUT: Duration = Duration::from_secs(12);
 const MAX_PENDING_HANDSHAKES: usize = 4096;
 /// Bounded per-peer outbound control queue. A slow reader can miss roster
 /// notifications, but cannot grow hub memory without bound.
-const PEER_CONTROL_QUEUE: usize = 256;
+const PEER_CONTROL_QUEUE: usize = 1280;
+const TOPOLOGY_CHUNK_RAW: usize = 32 * 1024;
+const TOPOLOGY_MAX_SERIALIZED: usize = 16 * 1024 * 1024;
 
 /// Outcome of reserving a peer slot while holding the hub roster lock.
 type Admission = std::result::Result<
@@ -114,6 +118,7 @@ struct PeerRecord {
     /// protocol-v2 clients do not receive them.
     roster_refresh: bool,
     topology_v1: bool,
+    topology_chunked_v1: bool,
     health_v1: bool,
     topology_watch: bool,
     conn: Connection,
@@ -126,7 +131,12 @@ struct HubShared {
     next_session: AtomicU64,
     pending_handshakes: AtomicU64,
     topology: Mutex<TopologyHubState>,
+    port_checks: Mutex<HashMap<(u32, u32, u64), Instant>>,
 }
+
+const PORT_CHECK_TTL: Duration = Duration::from_secs(5);
+const PORT_CHECKS_MAX: usize = 2048;
+const PORT_CHECKS_PER_REQUESTER: usize = 16;
 
 #[derive(Default)]
 struct TopologyHubState {
@@ -135,6 +145,7 @@ struct TopologyHubState {
     watchers: HashSet<u64>,
     dirty: bool,
     revision: u64,
+    next_transfer: u64,
 }
 
 /// A bound hub endpoint and its accept loop. Drop or call `shutdown` to close.
@@ -189,6 +200,7 @@ pub async fn bind_hub(config: HubConfig, listen: SocketAddr) -> Result<HubRuntim
         next_session: AtomicU64::new(1),
         pending_handshakes: AtomicU64::new(0),
         topology: Mutex::new(TopologyHubState::default()),
+        port_checks: Mutex::new(HashMap::new()),
     });
     let accept_shared = shared.clone();
     let accept_endpoint = endpoint.clone();
@@ -266,6 +278,7 @@ async fn handle_connection(shared: Arc<HubShared>, incoming: quinn::Incoming) ->
         p2p_cert_der,
         roster_refresh,
         topology_v1,
+        topology_chunked_v1,
         health_v1,
     } = first
     else {
@@ -350,6 +363,7 @@ async fn handle_connection(shared: Arc<HubShared>, incoming: quinn::Incoming) ->
                 subnet_base: Some(shared.config.subnet_base.to_string()),
                 topology_v1: true,
                 health_v1: true,
+                topology_chunked_v1,
             });
             let mut list: Vec<PeerInfo> = peers.values().map(|p| p.info.clone()).collect();
             list.push(info.clone());
@@ -362,6 +376,7 @@ async fn handle_connection(shared: Arc<HubShared>, incoming: quinn::Incoming) ->
                     session_id,
                     roster_refresh,
                     topology_v1,
+                    topology_chunked_v1,
                     health_v1,
                     topology_watch: false,
                     conn: conn.clone(),
@@ -487,11 +502,36 @@ async fn handle_connection(shared: Arc<HubShared>, incoming: quinn::Incoming) ->
                                     .map(|peer| peer.tx.clone())
                             });
                             if let Some(tx) = target {
-                                let _ = tx.try_send(ServerControl::PortCheckRequest {
-                                    from_ip: assigned_ip.to_string(),
-                                    request_id,
-                                    port,
-                                });
+                                if tx
+                                    .try_send(ServerControl::PortCheckRequest {
+                                        from_ip: assigned_ip.to_string(),
+                                        request_id,
+                                        port,
+                                    })
+                                    .is_ok()
+                                {
+                                    let now = Instant::now();
+                                    let mut pending = shared
+                                        .port_checks
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner());
+                                    pending.retain(|_, expires| *expires > now);
+                                    let requester = u32::from(assigned_ip);
+                                    let per_requester = pending
+                                        .keys()
+                                        .filter(|(from, _, _)| *from == requester)
+                                        .count();
+                                    if pending.len() < PORT_CHECKS_MAX
+                                        && per_requester < PORT_CHECKS_PER_REQUESTER
+                                    {
+                                        pending.insert(
+                                            (requester, u32::from(target_ip), request_id),
+                                            now + PORT_CHECK_TTL,
+                                        );
+                                    } else {
+                                        // Bounded registry: a request that could not be tracked gets no reply channel.
+                                    }
+                                }
                             }
                         }
                     }
@@ -503,16 +543,29 @@ async fn handle_connection(shared: Arc<HubShared>, incoming: quinn::Incoming) ->
                 listener,
             }) if health_v1 => {
                 if port_bucket.allow(Instant::now()) {
-                    if let Ok(target_ip) = to_ip.parse::<Ipv4Addr>() {
-                        let target = shared.peers.lock().ok().and_then(|peers| {
-                            peers.get(&u32::from(target_ip)).map(|peer| peer.tx.clone())
-                        });
-                        if let Some(tx) = target {
-                            let _ = tx.try_send(ServerControl::PortCheckReply {
-                                from_ip: assigned_ip.to_string(),
-                                request_id,
-                                listener,
+                    if let Ok(requester_ip) = to_ip.parse::<Ipv4Addr>() {
+                        let key = (u32::from(requester_ip), u32::from(assigned_ip), request_id);
+                        let authorized = {
+                            let now = Instant::now();
+                            let mut pending =
+                                shared.port_checks.lock().unwrap_or_else(|e| e.into_inner());
+                            pending.retain(|_, expires| *expires > now);
+                            pending.remove(&key).is_some()
+                        };
+                        if authorized {
+                            let target = shared.peers.lock().ok().and_then(|peers| {
+                                peers
+                                    .get(&u32::from(requester_ip))
+                                    .filter(|peer| peer.health_v1)
+                                    .map(|peer| peer.tx.clone())
                             });
+                            if let Some(tx) = target {
+                                let _ = tx.try_send(ServerControl::PortCheckReply {
+                                    from_ip: assigned_ip.to_string(),
+                                    request_id,
+                                    listener,
+                                });
+                            }
                         }
                     }
                 }
@@ -835,7 +888,7 @@ fn publish_topology(shared: &Arc<HubShared>, force: bool) {
     if watchers.is_empty() {
         return;
     }
-    let (roster, targets) = {
+    let (roster, legacy_targets, chunk_targets) = {
         let Ok(peers) = shared.peers.lock() else {
             return;
         };
@@ -850,30 +903,108 @@ fn publish_topology(shared: &Arc<HubShared>, force: bool) {
                 })
             })
             .collect();
-        let targets: Vec<Sender<ServerControl>> = peers
+        let mut legacy = Vec::new();
+        let mut chunked = Vec::new();
+        for peer in peers
             .values()
             .filter(|peer| watchers.contains(&peer.session_id) && peer.topology_v1)
-            .map(|peer| peer.tx.clone())
-            .collect();
-        (roster, targets)
+        {
+            if peer.topology_chunked_v1 {
+                chunked.push(peer.tx.clone());
+            } else {
+                legacy.push(peer.tx.clone());
+            }
+        }
+        (roster, legacy, chunked)
     };
-    if targets.is_empty() {
+    if legacy_targets.is_empty() && chunk_targets.is_empty() {
         return;
     }
-    let snapshot = {
+    let (snapshot, revision, transfer_id) = {
         let mut topology = shared.topology.lock().unwrap_or_else(|e| e.into_inner());
         if !topology.dirty && !force {
             return;
         }
         topology.dirty = false;
         topology.revision = topology.revision.wrapping_add(1).max(1);
-        topology
-            .aggregator
-            .snapshot(&roster, Instant::now(), topology.revision, now_ms())
+        topology.next_transfer = topology.next_transfer.wrapping_add(1).max(1);
+        (
+            topology
+                .aggregator
+                .snapshot(&roster, Instant::now(), topology.revision, now_ms()),
+            topology.revision,
+            topology.next_transfer,
+        )
     };
-    let event = ServerControl::TopologySnapshot { snapshot };
-    for tx in targets {
-        let _ = tx.try_send(event.clone());
+    if !legacy_targets.is_empty() {
+        let event = ServerControl::TopologySnapshot {
+            snapshot: snapshot.clone(),
+        };
+        // Legacy viewers cannot reassemble chunks. Never hand the writer a frame
+        // it will reject by closing the whole viewer connection.
+        if serde_json::to_vec(&event)
+            .is_ok_and(|bytes| bytes.len() <= crate::protocol::MAX_CONTROL_FRAME)
+        {
+            for tx in legacy_targets {
+                let _ = tx.try_send(event.clone());
+            }
+        }
+    }
+    if chunk_targets.is_empty() {
+        return;
+    }
+    let raw = match serde_json::to_vec(&snapshot) {
+        Ok(raw) if raw.len() <= TOPOLOGY_MAX_SERIALIZED => raw,
+        Ok(raw) => {
+            let message = format!("Снимок комнаты слишком велик для передачи: {} байт (лимит {}). Уменьшите комнату или число участников.", raw.len(), TOPOLOGY_MAX_SERIALIZED);
+            for tx in chunk_targets {
+                let _ = tx.try_send(ServerControl::TopologyTransferError {
+                    message: message.clone(),
+                });
+            }
+            return;
+        }
+        Err(error) => {
+            for tx in chunk_targets {
+                let _ = tx.try_send(ServerControl::TopologyTransferError {
+                    message: format!("Не удалось сериализовать топологию: {error}"),
+                });
+            }
+            return;
+        }
+    };
+    let total = raw.len().div_ceil(TOPOLOGY_CHUNK_RAW) as u32;
+    let total_bytes = raw.len() as u32;
+    let mut queue_full = false;
+    for (index, chunk) in raw.chunks(TOPOLOGY_CHUNK_RAW).enumerate() {
+        let event = ServerControl::TopologySnapshotChunk {
+            transfer_id,
+            revision,
+            generated_at_ms: snapshot.generated_at_ms,
+            index: index as u32,
+            total,
+            total_bytes,
+            data: BASE64_STANDARD.encode(chunk),
+        };
+        let mut delivered = false;
+        for tx in &chunk_targets {
+            match tx.try_send(event.clone()) {
+                Ok(()) => delivered = true,
+                Err(mpsc::error::TrySendError::Full(_)) => queue_full = true,
+                Err(mpsc::error::TrySendError::Closed(_)) => {}
+            }
+        }
+        if !delivered {
+            queue_full = true;
+            break;
+        }
+    }
+    if queue_full {
+        // A slow viewer misses this revision. Mark dirty so the next tick offers
+        // a fresh transfer instead of blocking hub or growing an unbounded queue.
+        if let Ok(mut topology) = shared.topology.lock() {
+            topology.dirty = true;
+        }
     }
 }
 
