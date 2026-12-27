@@ -628,4 +628,44 @@ mod tests {
         );
         assert_eq!(PROTOCOL_VERSION, 2);
     }
+
+    #[test]
+    fn chunk_frames_fit_control_limit_and_round_trip_for_worst_raw_block() {
+        use base64::engine::general_purpose::STANDARD;
+        use base64::Engine as _;
+        let raw = vec![0xABu8; 32 * 1024];
+        let chunk = ServerControl::TopologySnapshotChunk {
+            transfer_id: u64::MAX,
+            revision: u64::MAX,
+            generated_at_ms: u64::MAX,
+            index: 1023,
+            total: 1024,
+            total_bytes: 16 * 1024 * 1024,
+            data: STANDARD.encode(&raw),
+        };
+        let encoded = serde_json::to_vec(&chunk).unwrap();
+        assert!(
+            encoded.len() < MAX_CONTROL_FRAME,
+            "chunk frame {} bytes",
+            encoded.len()
+        );
+        let decoded: ServerControl = serde_json::from_slice(&encoded).unwrap();
+        match decoded {
+            ServerControl::TopologySnapshotChunk {
+                data,
+                total,
+                total_bytes,
+                ..
+            } => {
+                assert_eq!(total, 1024);
+                assert_eq!(total_bytes, 16 * 1024 * 1024);
+                assert_eq!(STANDARD.decode(data).unwrap(), raw);
+            }
+            _ => panic!("wrong variant"),
+        }
+        let error = ServerControl::TopologyTransferError {
+            message: "x".repeat(256),
+        };
+        assert!(serde_json::to_vec(&error).unwrap().len() < MAX_CONTROL_FRAME);
+    }
 }

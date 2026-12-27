@@ -933,4 +933,51 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn snapshot_for_default_max_room_is_chunkable_even_when_every_pair_has_metrics() {
+        let roster = roster(253, true);
+        let now = Instant::now();
+        let mut agg = TopologyAggregator::new();
+        for from in 1u8..=253 {
+            let neighbors: Vec<TopologyNeighbor> = roster
+                .iter()
+                .filter(|entry| entry.ip != ip(from))
+                .map(|entry| TopologyNeighbor {
+                    peer_ip: entry.ip.to_string(),
+                    connected_at_ms: entry.connected_at_ms,
+                    route: TopologyRoute::Relay,
+                    latency_ms: Some(35),
+                    latency_route: Some(TopologyRoute::Relay),
+                    jitter_ms: Some(4),
+                    loss_percent: Some(0),
+                    consecutive_misses: Some(0),
+                    p2p_attempts: Some(3),
+                })
+                .collect();
+            assert!(agg.accept_report_with_health(
+                ip(from),
+                1,
+                &neighbors,
+                &roster,
+                now,
+                Some(true),
+                Some(false)
+            ));
+        }
+        let snap = agg.snapshot(&roster, now, 1, 123);
+        assert_eq!(snap.nodes.len(), 253);
+        assert_eq!(snap.edges.len(), 253 * 252 / 2);
+        let raw = serde_json::to_vec(&snap).unwrap();
+        assert!(
+            raw.len() > crate::protocol::MAX_CONTROL_FRAME,
+            "legacy frame must be too large, got {}",
+            raw.len()
+        );
+        assert!(
+            raw.len() <= 16 * 1024 * 1024,
+            "chunk limit exceeded: {}",
+            raw.len()
+        );
+    }
 }
