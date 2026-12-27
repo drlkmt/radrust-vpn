@@ -1,5 +1,6 @@
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -9,6 +10,7 @@ use crate::diagnostics::{DiagnosticKind, PeerDiagnostic};
 use crate::invite::Invite;
 use crate::protocol::{PeerInfo, DEFAULT_MTU};
 use crate::storage::ClientProfile;
+use crate::topology::{TopologyRoute, TopologySnapshot};
 use crate::tun::ADAPTER_NAME;
 use crate::util::{hex_encode, now_ms, random_bytes};
 
@@ -44,6 +46,9 @@ pub struct PeerView {
     /// handshake is in flight, when direct is established, or when P2P is off.
     #[serde(default)]
     pub p2p_next_retry_at_ms: Option<u64>,
+    /// Route on which the latest background RTT sample was measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency_route: Option<TopologyRoute>,
     /// Ephemeral result of the latest on-demand diagnostic to this peer.
     /// Never persisted in client profiles; omitted from JSON while absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -85,6 +90,12 @@ pub struct Snapshot {
     pub last_error: Option<String>,
     pub reconnects: u64,
     pub updated_at_ms: u64,
+    /// Last opt-in room topology snapshot; never persisted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topology: Option<TopologySnapshot>,
+    /// Whether the currently connected hub negotiated topology_v1.
+    #[serde(default)]
+    pub topology_supported: bool,
 }
 
 #[derive(Debug)]
@@ -103,6 +114,8 @@ pub enum ClientCommand {
     DismissDiagnostic {
         peer_ip: Ipv4Addr,
     },
+    /// Ask the session to keep the room topology subscription active.
+    WatchTopology(bool),
 }
 
 #[derive(Clone)]
@@ -116,6 +129,7 @@ struct Inner {
     ui_token: String,
     invite_token: String,
     state_dir: PathBuf,
+    topology_watch: AtomicBool,
 }
 
 impl ClientState {
@@ -150,6 +164,8 @@ impl ClientState {
             last_error: None,
             reconnects: 0,
             updated_at_ms: now_ms(),
+            topology: None,
+            topology_supported: false,
         };
         let state = Self {
             inner: Arc::new(Inner {
@@ -158,6 +174,7 @@ impl ClientState {
                 ui_token: hex_encode(&random_bytes::<16>()),
                 invite_token: profile.invite.clone(),
                 state_dir: state_dir.to_path_buf(),
+                topology_watch: AtomicBool::new(false),
             }),
         };
         (state, cmd_rx)
@@ -290,6 +307,7 @@ impl ClientState {
                     connected_at_ms: p.connected_at_ms,
                     mode: "relay".to_string(),
                     latency_ms: None,
+                    latency_route: None,
                     latency_history: Vec::new(),
                     p2p_attempts: 0,
                     p2p_next_retry_at_ms: None,
@@ -317,6 +335,7 @@ impl ClientState {
                     connected_at_ms: peer.connected_at_ms,
                     mode: "relay".to_string(),
                     latency_ms: None,
+                    latency_route: None,
                     latency_history: Vec::new(),
                     p2p_attempts: 0,
                     p2p_next_retry_at_ms: None,
@@ -332,6 +351,7 @@ impl ClientState {
                 connected_at_ms: peer.connected_at_ms,
                 mode: "relay".to_string(),
                 latency_ms: None,
+                latency_route: None,
                 latency_history: Vec::new(),
                 p2p_attempts: 0,
                 p2p_next_retry_at_ms: None,
@@ -409,10 +429,16 @@ impl ClientState {
     /// Store a fresh RTT sample for a participant, keeping a short history for
     /// the native GUI latency graph. History survives a temporary timeout so
     /// the user can still see recent quality; `latency_ms = None` means stale.
-    pub async fn record_peer_latency(&self, ip: &str, latency_ms: u32) {
+    pub async fn record_peer_latency(
+        &self,
+        ip: &str,
+        latency_ms: u32,
+        route: Option<TopologyRoute>,
+    ) {
         let mut guard = self.inner.snapshot.write().await;
         if let Some(peer) = guard.peers.iter_mut().find(|p| p.ip == ip) {
             peer.latency_ms = Some(latency_ms);
+            peer.latency_route = route;
             peer.latency_history
                 .push(latency_ms.min(u16::MAX as u32) as u16);
             let excess = peer.latency_history.len().saturating_sub(24);
@@ -429,8 +455,35 @@ impl ClientState {
         let mut guard = self.inner.snapshot.write().await;
         if let Some(peer) = guard.peers.iter_mut().find(|p| p.ip == ip) {
             if peer.latency_ms.take().is_some() {
+                peer.latency_route = None;
                 guard.updated_at_ms = now_ms();
             }
+        }
+    }
+
+    pub fn watch_topology(&self, enabled: bool) -> Result<(), String> {
+        self.inner.topology_watch.store(enabled, Ordering::Relaxed);
+        self.inner
+            .commands
+            .send(ClientCommand::WatchTopology(enabled))
+            .map_err(|_| "VPN-клиент уже остановлен".to_string())
+    }
+
+    pub fn topology_watch_requested(&self) -> bool {
+        self.inner.topology_watch.load(Ordering::Relaxed)
+    }
+
+    pub async fn set_topology_supported(&self, supported: bool) {
+        self.mutate(|s| s.topology_supported = supported).await;
+    }
+
+    /// Replace or clear the ephemeral topology snapshot without touching
+    /// per-peer traffic counters or diagnostic results.
+    pub async fn set_topology(&self, topology: Option<TopologySnapshot>) {
+        let mut guard = self.inner.snapshot.write().await;
+        if guard.topology != topology {
+            guard.topology = topology;
+            guard.updated_at_ms = now_ms();
         }
     }
 
@@ -499,7 +552,9 @@ mod tests {
         let (state, mut commands) = ClientState::new(&profile, &invite, Path::new("."));
         state.set_peers(vec![peer(100)]).await;
         state.set_peer_mode("10.66.0.2", "direct").await;
-        state.record_peer_latency("10.66.0.2", 17).await;
+        state
+            .record_peer_latency("10.66.0.2", 17, Some(TopologyRoute::Direct))
+            .await;
         state
             .set_peer_p2p_retry("10.66.0.2", 4, Some(123_456))
             .await;

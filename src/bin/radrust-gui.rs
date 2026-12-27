@@ -21,8 +21,13 @@ use radrust::client::{normalize_room_address, DEFAULT_HUB_PORT};
 use radrust::diagnostics::{DiagnosticKind, DiagnosticPhase, DiagnosticRoute, PeerDiagnostic};
 use radrust::gui_backend::{BackendCmd, GuiBackend, GuiModel, SavedNetwork};
 use radrust::state::{Counters, PeerView, Snapshot};
+use radrust::topology::{
+    jitter_from_history, radial_layout, TopologyEdge, TopologyEdgeSample, TopologyEdgeState,
+    TopologyNode, TopologyRoute, TopologySnapshot,
+};
 
 include!("radrust_gui/theme.rs");
+include!("radrust_gui/topology_view.rs");
 
 // Hierarchy through geometry: the room is the primary container, while
 // participants live in a shorter, borderless and indented list inside it.
@@ -71,6 +76,7 @@ enum Modal {
     WintunLicense,
     Forget,
     RoomInfo(String),
+    Topology(String),
 }
 
 struct AddForm {
@@ -344,6 +350,7 @@ struct RadRustApp {
     forget_name: String,
     toast: Option<Toast>,
     copy_feedback: Option<CopyFeedback>,
+    topology_ui: Option<TopologyUi>,
     expanded_rooms: HashSet<String>,
     room_order: Vec<String>,
     known_rooms: HashSet<String>,
@@ -382,6 +389,7 @@ impl RadRustApp {
             forget_name: String::new(),
             toast: None,
             copy_feedback: None,
+            topology_ui: None,
             expanded_rooms: HashSet::new(),
             room_order,
             known_rooms,
@@ -867,6 +875,9 @@ impl RadRustApp {
                             RoomAction::ShowInfo => {
                                 self.modal = Modal::RoomInfo(network.id.clone());
                             }
+                            RoomAction::ShowTopology => {
+                                self.open_topology(ui.ctx(), network.id.clone());
+                            }
                             RoomAction::RetryP2p => {
                                 if self.room_active(&network.id) {
                                     self.backend.send(BackendCmd::RetryP2p {
@@ -1137,6 +1148,18 @@ impl RadRustApp {
                                         .min_size(Vec2::new(28.0, 29.0)),
                                     |ui| {
                                         ui.set_min_width(190.0);
+                                        let topology_ready = state == "connected"
+                                            && snapshot.as_ref().is_some_and(|s| s.assigned_ip.is_some());
+                                        if ui
+                                            .add_enabled(topology_ready, egui::Button::new("Топология сети"))
+                                            .on_hover_text("Кто с кем связан напрямую и через relay, RTT и jitter")
+                                            .on_disabled_hover_text("Сначала подключите комнату")
+                                            .clicked()
+                                        {
+                                            action = Some(RoomAction::ShowTopology);
+                                            ui.close_menu();
+                                        }
+                                        ui.separator();
                                         if ui.button("Скопировать адрес").clicked() {
                                             action = Some(RoomAction::CopyAddress);
                                             ui.close_menu();
@@ -1192,17 +1215,48 @@ impl RadRustApp {
                         Id::new(("room_header_toggle", network.id.as_str())),
                         Sense::click(),
                     );
-                    if hover_rect
+                    let hover_response = hover_rect
                         .on_hover_cursor(CursorIcon::PointingHand)
                         .on_hover_text(if expanded {
                             "Свернуть участников комнаты"
                         } else {
                             "Показать участников комнаты"
-                        })
-                        .clicked()
-                    {
+                        });
+                    if hover_response.clicked() {
                         action = Some(RoomAction::ToggleExpand);
                     }
+                    hover_response.context_menu(|ui| {
+                        ui.set_min_width(218.0);
+                        let topology_ready = state == "connected"
+                            && snapshot.as_ref().is_some_and(|s| s.assigned_ip.is_some());
+                        if ui
+                            .add_enabled(topology_ready, egui::Button::new("Топология сети"))
+                            .on_hover_text("Открыть живой граф маршрутов комнаты")
+                            .on_disabled_hover_text("Сначала подключите комнату")
+                            .clicked()
+                        {
+                            action = Some(RoomAction::ShowTopology);
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if ui.button("Скопировать адрес").clicked() {
+                            action = Some(RoomAction::CopyAddress);
+                            ui.close_menu();
+                        }
+                        if ui.button("Сведения о комнате").clicked() {
+                            action = Some(RoomAction::ShowInfo);
+                            ui.close_menu();
+                        }
+                        if state == "connected" && ui.button("Перепроверить P2P").clicked() {
+                            action = Some(RoomAction::RetryP2p);
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if ui.button("Удалить комнату").clicked() {
+                            action = Some(RoomAction::Forget);
+                            ui.close_menu();
+                        }
+                    });
                 });
                 if expanded {
                     let sep_width = ui.available_width();
@@ -1958,7 +2012,7 @@ impl RadRustApp {
     }
 
     fn render_modal(&mut self, ctx: &egui::Context) {
-        if self.modal == Modal::None {
+        if matches!(self.modal, Modal::None | Modal::Topology(_)) {
             return;
         }
         let screen = ctx.screen_rect();
@@ -1988,7 +2042,7 @@ impl RadRustApp {
                             Modal::WintunLicense => self.modal_wintun_license(ui),
                             Modal::Forget => self.modal_forget(ui),
                             Modal::RoomInfo(id) => self.modal_room_info(ui, &id),
-                            Modal::None => {}
+                            Modal::None | Modal::Topology(_) => {}
                         }
                     });
             });
@@ -2558,6 +2612,37 @@ impl RadRustApp {
     }
 
     #[cfg(debug_assertions)]
+    fn debug_topology_hook(&mut self, ctx: &egui::Context) {
+        if self.topology_ui.is_some() || self.modal != Modal::None {
+            return;
+        }
+        let Ok(spec) = std::env::var("RADRUST_GUI_DEBUG_TOPOLOGY") else {
+            return;
+        };
+        let delay = std::env::var("RADRUST_GUI_DEBUG_TOPOLOGY_DELAY_MS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(3000);
+        if spec.is_empty()
+            || spec == "0"
+            || self.debug_started.elapsed() < Duration::from_millis(delay)
+        {
+            return;
+        }
+        let target = std::env::var("RADRUST_GUI_DEBUG_TOPOLOGY_ROOM").unwrap_or_default();
+        for (id, snapshot) in &self.model.snapshots {
+            if snapshot.state == "connected"
+                && snapshot.assigned_ip.is_some()
+                && (target.is_empty() || target == *id)
+            {
+                let id = id.clone();
+                self.open_topology(ctx, id);
+                break;
+            }
+        }
+    }
+
+    #[cfg(debug_assertions)]
     fn debug_tick(&mut self) {
         if !self.debug_disconnect_requested {
             if let Some(ms) = std::env::var("RADRUST_GUI_DEBUG_DISCONNECT_MS")
@@ -2685,6 +2770,7 @@ enum RoomAction {
     CopyAddress,
     ShowInfo,
     RetryP2p,
+    ShowTopology,
 }
 
 impl eframe::App for RadRustApp {
@@ -2692,6 +2778,8 @@ impl eframe::App for RadRustApp {
         self.sync_model();
         #[cfg(debug_assertions)]
         self.debug_tick();
+        #[cfg(debug_assertions)]
+        self.debug_topology_hook(ctx);
         if let Some(feedback) = &self.copy_feedback {
             let elapsed = feedback.started.elapsed();
             if elapsed >= COPY_FX_DURATION {
@@ -2707,21 +2795,25 @@ impl eframe::App for RadRustApp {
         // Backend state polling only; running diagnostics have no animation timer.
         ctx.request_repaint_after(Duration::from_millis(100));
         self.paint_title_bar(ctx);
-        egui::CentralPanel::default()
-            .frame(Frame::new().fill(CANVAS).inner_margin(Margin {
-                left: 9,
-                right: 9,
-                top: 2,
-                bottom: 10,
-            }))
-            .show(ctx, |ui| {
-                self.paint_menu_row(ui);
-                ui.add_space(1.0);
-                self.paint_user_card(ui);
-                ui.add_space(6.0);
-                self.rooms_ui(ui);
-            });
-        self.render_modal(ctx);
+        if matches!(self.modal, Modal::Topology(_)) {
+            self.render_topology(ctx);
+        } else {
+            egui::CentralPanel::default()
+                .frame(Frame::new().fill(CANVAS).inner_margin(Margin {
+                    left: 9,
+                    right: 9,
+                    top: 2,
+                    bottom: 10,
+                }))
+                .show(ctx, |ui| {
+                    self.paint_menu_row(ui);
+                    ui.add_space(1.0);
+                    self.paint_user_card(ui);
+                    ui.add_space(6.0);
+                    self.rooms_ui(ui);
+                });
+            self.render_modal(ctx);
+        }
         self.render_toast(ctx);
     }
 }
@@ -2765,7 +2857,7 @@ fn main() -> eframe::Result<()> {
             }))
             .with_inner_size([WINDOW_W, WINDOW_H])
             .with_min_inner_size([WINDOW_W, WINDOW_H])
-            .with_resizable(false)
+            .with_resizable(true)
             .with_decorations(false)
             .with_transparent(false)
             .with_taskbar(true),

@@ -32,6 +32,13 @@ const WARNING_TINT: Color32 = Color32::from_rgb(45, 39, 29);
 
 const AVATAR_BG: Color32 = Color32::from_rgb(41, 42, 53);
 
+// Topology focus-view route semantics. They complement, not replace, the calm
+// v0.2 surface hierarchy: only confirmed P2P uses bright green.
+const TOPO_P2P: Color32 = SUCCESS;
+const TOPO_RELAY: Color32 = Color32::from_rgb(124, 156, 196);
+const TOPO_PENDING: Color32 = WARNING;
+const TOPO_UNKNOWN: Color32 = Color32::from_rgb(124, 121, 139);
+
 const RADIUS_SMALL: u8 = 6;
 const RADIUS_MEDIUM: u8 = 10;
 const RADIUS_LARGE: u8 = 12;
