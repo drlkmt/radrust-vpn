@@ -463,6 +463,19 @@ impl RadRustApp {
                 for (index, edge) in snapshot.edges.iter().enumerate() {
                     let Some(a_pos) = node_positions.iter().find(|(n, _)| n.ip == edge.a_ip).map(|(_, p)| *p) else { continue };
                     let Some(b_pos) = node_positions.iter().find(|(n, _)| n.ip == edge.b_ip).map(|(_, p)| *p) else { continue };
+                    // Dense overview LOD: don't even allocate curve geometry for edges
+                    // that would be hidden. Selecting a node brings all its incident
+                    // edges into the rendered subset deterministically.
+                    if count > 32 && ui_state.zoom < 0.58 {
+                        let self_incident = edge.involves(self_ip.as_deref().unwrap_or(""));
+                        let problem = health.edge_severity(&edge.a_ip, &edge.b_ip).is_some_and(|severity| severity != HealthSeverity::Info);
+                        let selected_incident = match &ui_state.selection {
+                            Some(TopologySelection::Node(ip)) => edge.involves(ip),
+                            Some(TopologySelection::Edge(a, b)) => (&edge.a_ip == a && &edge.b_ip == b) || (&edge.a_ip == b && &edge.b_ip == a),
+                            None => false,
+                        };
+                        if !self_incident && !problem && !selected_incident { continue; }
+                    }
                     let points = if edge.state.is_relay() || edge.state == TopologyEdgeState::Switching {
                         let chord = (b_pos - a_pos).normalized();
                         let perp = Vec2::new(-chord.y, chord.x);
