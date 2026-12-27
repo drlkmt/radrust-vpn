@@ -14,6 +14,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{interval, timeout, MissedTickBehavior};
 
 use crate::invite::Invite;
+use crate::ports::PortCheckRegistry;
 use crate::protocol::{
     is_usable_host_ip, read_frame, validate_forwarded_packet, write_frame, ClientControl, PeerInfo,
     ServerControl, DEFAULT_MTU, MAX_NAME_CHARS, PROTOCOL_VERSION,
@@ -131,7 +132,7 @@ struct HubShared {
     next_session: AtomicU64,
     pending_handshakes: AtomicU64,
     topology: Mutex<TopologyHubState>,
-    port_checks: Mutex<HashMap<(u32, u32, u64), Instant>>,
+    port_checks: Mutex<PortCheckRegistry>,
 }
 
 const PORT_CHECK_TTL: Duration = Duration::from_secs(5);
@@ -200,7 +201,11 @@ pub async fn bind_hub(config: HubConfig, listen: SocketAddr) -> Result<HubRuntim
         next_session: AtomicU64::new(1),
         pending_handshakes: AtomicU64::new(0),
         topology: Mutex::new(TopologyHubState::default()),
-        port_checks: Mutex::new(HashMap::new()),
+        port_checks: Mutex::new(PortCheckRegistry::new(
+            PORT_CHECK_TTL,
+            PORT_CHECKS_MAX,
+            PORT_CHECKS_PER_REQUESTER,
+        )),
     });
     let accept_shared = shared.clone();
     let accept_endpoint = endpoint.clone();
@@ -510,27 +515,11 @@ async fn handle_connection(shared: Arc<HubShared>, incoming: quinn::Incoming) ->
                                     })
                                     .is_ok()
                                 {
-                                    let now = Instant::now();
-                                    let mut pending = shared
+                                    let _ = shared
                                         .port_checks
                                         .lock()
-                                        .unwrap_or_else(|e| e.into_inner());
-                                    pending.retain(|_, expires| *expires > now);
-                                    let requester = u32::from(assigned_ip);
-                                    let per_requester = pending
-                                        .keys()
-                                        .filter(|(from, _, _)| *from == requester)
-                                        .count();
-                                    if pending.len() < PORT_CHECKS_MAX
-                                        && per_requester < PORT_CHECKS_PER_REQUESTER
-                                    {
-                                        pending.insert(
-                                            (requester, u32::from(target_ip), request_id),
-                                            now + PORT_CHECK_TTL,
-                                        );
-                                    } else {
-                                        // Bounded registry: a request that could not be tracked gets no reply channel.
-                                    }
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .issue(Instant::now(), assigned_ip, target_ip, request_id);
                                 }
                             }
                         }
@@ -544,14 +533,11 @@ async fn handle_connection(shared: Arc<HubShared>, incoming: quinn::Incoming) ->
             }) if health_v1 => {
                 if port_bucket.allow(Instant::now()) {
                     if let Ok(requester_ip) = to_ip.parse::<Ipv4Addr>() {
-                        let key = (u32::from(requester_ip), u32::from(assigned_ip), request_id);
-                        let authorized = {
-                            let now = Instant::now();
-                            let mut pending =
-                                shared.port_checks.lock().unwrap_or_else(|e| e.into_inner());
-                            pending.retain(|_, expires| *expires > now);
-                            pending.remove(&key).is_some()
-                        };
+                        let authorized = shared
+                            .port_checks
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .authorize(Instant::now(), requester_ip, assigned_ip, request_id);
                         if authorized {
                             let target = shared.peers.lock().ok().and_then(|peers| {
                                 peers
