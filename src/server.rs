@@ -114,6 +114,7 @@ struct PeerRecord {
     /// protocol-v2 clients do not receive them.
     roster_refresh: bool,
     topology_v1: bool,
+    health_v1: bool,
     topology_watch: bool,
     conn: Connection,
     tx: Sender<ServerControl>,
@@ -265,6 +266,7 @@ async fn handle_connection(shared: Arc<HubShared>, incoming: quinn::Incoming) ->
         p2p_cert_der,
         roster_refresh,
         topology_v1,
+        health_v1,
     } = first
     else {
         reject(
@@ -347,6 +349,7 @@ async fn handle_connection(shared: Arc<HubShared>, incoming: quinn::Incoming) ->
                 network_id: Some(hex_encode(&shared.config.network_id)),
                 subnet_base: Some(shared.config.subnet_base.to_string()),
                 topology_v1: true,
+                health_v1: true,
             });
             let mut list: Vec<PeerInfo> = peers.values().map(|p| p.info.clone()).collect();
             list.push(info.clone());
@@ -359,6 +362,7 @@ async fn handle_connection(shared: Arc<HubShared>, incoming: quinn::Incoming) ->
                     session_id,
                     roster_refresh,
                     topology_v1,
+                    health_v1,
                     topology_watch: false,
                     conn: conn.clone(),
                     tx,
@@ -410,6 +414,7 @@ async fn handle_connection(shared: Arc<HubShared>, incoming: quinn::Incoming) ->
     };
 
     let mut topology_bucket = ReportBucket::new();
+    let mut port_bucket = ReportBucket::new();
     // Remaining reliable client frames are P2P latency probes/replies or
     // optional ephemeral topology telemetry from capable clients.
     // Datagrams are handled independently on the same QUIC connection.
@@ -450,11 +455,70 @@ async fn handle_connection(shared: Arc<HubShared>, incoming: quinn::Incoming) ->
                     handle_topology_watch(&shared, assigned_ip, session_id, enabled);
                 }
             }
-            Ok(ClientControl::TopologyReport { seq, neighbors }) => {
+            Ok(ClientControl::TopologyReport {
+                seq,
+                neighbors,
+                p2p_enabled,
+                wintun_ready,
+            }) => {
                 if topology_v1 && topology_bucket.allow(Instant::now()) {
-                    handle_topology_report(&shared, assigned_ip, seq, &neighbors);
+                    handle_topology_report(
+                        &shared,
+                        assigned_ip,
+                        seq,
+                        &neighbors,
+                        p2p_enabled,
+                        wintun_ready,
+                    );
                 }
             }
+            Ok(ClientControl::PortCheckRequest {
+                to_ip,
+                request_id,
+                port,
+            }) if health_v1 => {
+                if port != 0 && port_bucket.allow(Instant::now()) {
+                    if let Ok(target_ip) = to_ip.parse::<Ipv4Addr>() {
+                        if target_ip != assigned_ip {
+                            let target = shared.peers.lock().ok().and_then(|peers| {
+                                peers
+                                    .get(&u32::from(target_ip))
+                                    .filter(|peer| peer.health_v1)
+                                    .map(|peer| peer.tx.clone())
+                            });
+                            if let Some(tx) = target {
+                                let _ = tx.try_send(ServerControl::PortCheckRequest {
+                                    from_ip: assigned_ip.to_string(),
+                                    request_id,
+                                    port,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(ClientControl::PortCheckReply {
+                to_ip,
+                request_id,
+                listener,
+            }) if health_v1 => {
+                if port_bucket.allow(Instant::now()) {
+                    if let Ok(target_ip) = to_ip.parse::<Ipv4Addr>() {
+                        let target = shared.peers.lock().ok().and_then(|peers| {
+                            peers.get(&u32::from(target_ip)).map(|peer| peer.tx.clone())
+                        });
+                        if let Some(tx) = target {
+                            let _ = tx.try_send(ServerControl::PortCheckReply {
+                                from_ip: assigned_ip.to_string(),
+                                request_id,
+                                listener,
+                            });
+                        }
+                    }
+                }
+            }
+            Ok(ClientControl::PortCheckRequest { .. })
+            | Ok(ClientControl::PortCheckReply { .. }) => {}
             Ok(ClientControl::Register { .. }) => break,
             Err(_) => break,
         }
@@ -712,6 +776,8 @@ fn handle_topology_report(
     assigned_ip: Ipv4Addr,
     seq: u64,
     neighbors: &[TopologyNeighbor],
+    p2p_enabled: Option<bool>,
+    wintun_ready: Option<bool>,
 ) {
     let watched = shared
         .topology
@@ -726,10 +792,15 @@ fn handle_topology_report(
     if topology.watchers.is_empty() {
         return;
     }
-    if topology
-        .aggregator
-        .accept_report(assigned_ip, seq, neighbors, &roster, Instant::now())
-    {
+    if topology.aggregator.accept_report_with_health(
+        assigned_ip,
+        seq,
+        neighbors,
+        &roster,
+        Instant::now(),
+        p2p_enabled,
+        wintun_ready,
+    ) {
         topology.dirty = true;
     }
 }

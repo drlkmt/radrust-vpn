@@ -5,6 +5,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+use crate::ports::PortListenerState;
 use crate::topology::{TopologyNeighbor, TopologySnapshot};
 
 /// Version 2 is the roster/P2P/latency-only wire protocol.
@@ -36,6 +37,9 @@ pub enum ClientControl {
         /// Opt-in for ephemeral topology telemetry. Old hubs ignore the field.
         #[serde(default)]
         topology_v1: bool,
+        /// v0.4 health metadata and explicit TCP port requests. Old hubs ignore it.
+        #[serde(default)]
+        health_v1: bool,
     },
     /// Ask the hub to deliver a latency probe to another virtual IP.
     Ping { to_ip: String, nonce: u64 },
@@ -47,6 +51,22 @@ pub enum ClientControl {
     TopologyReport {
         seq: u64,
         neighbors: Vec<TopologyNeighbor>,
+        #[serde(default)]
+        p2p_enabled: Option<bool>,
+        #[serde(default)]
+        wintun_ready: Option<bool>,
+    },
+    /// Viewer asks a health_v1 target to inspect one local TCP listening port.
+    PortCheckRequest {
+        to_ip: String,
+        request_id: u64,
+        port: u16,
+    },
+    /// Target returns only the listener state for that port, never PIDs/names.
+    PortCheckReply {
+        to_ip: String,
+        request_id: u64,
+        listener: PortListenerState,
     },
 }
 
@@ -81,6 +101,9 @@ pub enum ServerControl {
         /// old hubs omit it and new clients then stay in local-only mode.
         #[serde(default)]
         topology_v1: bool,
+        /// Hub routes health_v1 port checks and understands v0.4 health fields.
+        #[serde(default)]
+        health_v1: bool,
     },
     RegisterError {
         code: String,
@@ -113,6 +136,18 @@ pub enum ServerControl {
     /// Aggregated ephemeral topology, delivered only to active viewers.
     TopologySnapshot {
         snapshot: TopologySnapshot,
+    },
+    /// Hub -> target: inspect one local TCP port for another participant.
+    PortCheckRequest {
+        from_ip: String,
+        request_id: u64,
+        port: u16,
+    },
+    /// Hub -> original requester: target listener state or Unknown if unavailable.
+    PortCheckReply {
+        from_ip: String,
+        request_id: u64,
+        listener: PortListenerState,
     },
 }
 
@@ -445,6 +480,7 @@ mod tests {
             ClientControl::Register {
                 roster_refresh: false,
                 topology_v1: false,
+                health_v1: false,
                 ..
             }
         ));
@@ -462,6 +498,7 @@ mod tests {
             "p2p_cert_der": null,
             "roster_refresh": true,
             "topology_v1": true,
+            "health_v1": true,
             "future_extension": 123
         });
         let new_msg: ClientControl = serde_json::from_value(new).unwrap();
@@ -470,6 +507,7 @@ mod tests {
             ClientControl::Register {
                 roster_refresh: true,
                 topology_v1: true,
+                health_v1: true,
                 ..
             }
         ));
@@ -495,7 +533,7 @@ mod tests {
         let new_reply = serde_json::json!({
             "type": "register_ok", "assigned_ip": "10.66.0.2", "prefix_len": 16,
             "mtu": 1200, "hub_name": "New hub", "server_time_ms": 1,
-            "subnet_base": "10.66.0.0", "topology_v1": true
+            "subnet_base": "10.66.0.0", "topology_v1": true, "health_v1": true
         });
         assert!(matches!(
             serde_json::from_value::<ServerControl>(new_reply).unwrap(),
@@ -512,10 +550,45 @@ mod tests {
             seq: 7,
             neighbors: vec![],
         };
+        let request = ClientControl::PortCheckRequest {
+            to_ip: "10.66.0.2".into(),
+            request_id: 99,
+            port: 25565,
+        };
+        assert_eq!(
+            serde_json::to_value(&request).unwrap()["type"],
+            "port_check_request"
+        );
+        assert_eq!(
+            serde_json::from_value::<ClientControl>(serde_json::to_value(&request).unwrap())
+                .unwrap(),
+            request
+        );
+        let routed = ServerControl::PortCheckRequest {
+            from_ip: "10.66.0.1".into(),
+            request_id: 99,
+            port: 25565,
+        };
+        assert_eq!(
+            serde_json::from_value::<ServerControl>(serde_json::to_value(&routed).unwrap())
+                .unwrap(),
+            routed
+        );
+        let reply = ClientControl::PortCheckReply {
+            to_ip: "10.66.0.1".into(),
+            request_id: 99,
+            listener: PortListenerState::Any,
+        };
+        assert_eq!(
+            serde_json::from_value::<ClientControl>(serde_json::to_value(&reply).unwrap()).unwrap(),
+            reply
+        );
         assert_eq!(
             serde_json::to_value(ClientControl::TopologyReport {
                 seq: report.seq,
-                neighbors: report.neighbors.clone()
+                neighbors: report.neighbors.clone(),
+                p2p_enabled: None,
+                wintun_ready: None,
             })
             .unwrap()["type"],
             "topology_report"

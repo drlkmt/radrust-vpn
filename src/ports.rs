@@ -1,0 +1,247 @@
+//! TCP listening-port state used by the explicit, per-peer port check.
+//! Only the requested port is inspected. Process IDs and names never leave
+//! the machine and are not included in the response.
+
+use std::net::Ipv4Addr;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PortListenerState {
+    /// Bound to a wildcard address on this machine.
+    Any,
+    /// Bound specifically to our RadRust virtual IPv4 address.
+    Virtual,
+    /// Only loopback/other local-only addresses listen on this port.
+    LoopbackOnly,
+    /// Bound only to a non-virtual, non-loopback interface address.
+    OtherOnly,
+    /// No TCP listener uses this port.
+    None,
+    /// This platform or API could not be inspected.
+    Unknown,
+}
+
+/// Pure classification of observed local TCP listeners for one port.
+pub fn classify_listeners(
+    port: u16,
+    virtual_ip: Ipv4Addr,
+    listeners: &[(Ipv4Addr, u16)],
+) -> PortListenerState {
+    let mut any = false;
+    let mut virtual_bound = false;
+    let mut loopback = false;
+    let mut other = false;
+    for (address, local_port) in listeners {
+        if *local_port != port {
+            continue;
+        }
+        if address.is_unspecified() {
+            any = true;
+        } else if *address == virtual_ip {
+            virtual_bound = true;
+        } else if address.is_loopback() {
+            loopback = true;
+        } else {
+            other = true;
+        }
+    }
+    if any {
+        PortListenerState::Any
+    } else if virtual_bound {
+        PortListenerState::Virtual
+    } else if loopback && !other {
+        PortListenerState::LoopbackOnly
+    } else if other {
+        PortListenerState::OtherOnly
+    } else if loopback {
+        PortListenerState::LoopbackOnly
+    } else {
+        PortListenerState::None
+    }
+}
+
+#[cfg(windows)]
+mod windows {
+    use super::*;
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct MibTcpRowOwnerPid {
+        state: u32,
+        local_addr: u32,
+        local_port: u32,
+        remote_addr: u32,
+        remote_port: u32,
+        owning_pid: u32,
+    }
+
+    #[link(name = "iphlpapi")]
+    extern "system" {
+        fn GetExtendedTcpTable(
+            table: *mut c_void,
+            size: *mut u32,
+            order: i32,
+            af: u32,
+            table_class: i32,
+            reserved: u32,
+        ) -> u32;
+    }
+
+    /// Snapshot IPv4 TCP listeners using the documented Owner-PID listener table.
+    pub fn ipv4_tcp_listeners() -> Option<Vec<(Ipv4Addr, u16)>> {
+        const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
+        const AF_INET: u32 = 2;
+        const TCP_TABLE_OWNER_PID_LISTENER: i32 = 3;
+        let mut size = 0u32;
+        let first = unsafe {
+            GetExtendedTcpTable(
+                std::ptr::null_mut(),
+                &mut size,
+                0,
+                AF_INET,
+                TCP_TABLE_OWNER_PID_LISTENER,
+                0,
+            )
+        };
+        if first != ERROR_INSUFFICIENT_BUFFER && first != 0 {
+            return None;
+        }
+        if size < 4 {
+            return Some(Vec::new());
+        }
+        let mut words = vec![0u32; (size as usize).div_ceil(4)];
+        let status = unsafe {
+            GetExtendedTcpTable(
+                words.as_mut_ptr().cast::<c_void>(),
+                &mut size,
+                0,
+                AF_INET,
+                TCP_TABLE_OWNER_PID_LISTENER,
+                0,
+            )
+        };
+        if status != 0 {
+            return None;
+        }
+        let count = words[0] as usize;
+        let header_words = 1usize;
+        let row_words = std::mem::size_of::<MibTcpRowOwnerPid>() / 4;
+        if words.len() < header_words.saturating_add(count.saturating_mul(row_words)) {
+            return None;
+        }
+        let mut listeners = Vec::with_capacity(count);
+        for index in 0..count {
+            let offset = header_words + index * row_words;
+            let mut row = MibTcpRowOwnerPid {
+                state: 0,
+                local_addr: 0,
+                local_port: 0,
+                remote_addr: 0,
+                remote_port: 0,
+                owning_pid: 0,
+            };
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    words.as_ptr().add(offset) as *const u8,
+                    (&mut row as *mut MibTcpRowOwnerPid).cast::<u8>(),
+                    std::mem::size_of::<MibTcpRowOwnerPid>(),
+                );
+            }
+            let address = Ipv4Addr::from(row.local_addr.to_ne_bytes());
+            let port = u16::from_be(row.local_port as u16);
+            listeners.push((address, port));
+        }
+        Some(listeners)
+    }
+}
+
+/// Inspect listeners for one TCP port. Unsupported platforms report Unknown.
+pub fn inspect_tcp_listener(port: u16, virtual_ip: Ipv4Addr) -> PortListenerState {
+    #[cfg(windows)]
+    {
+        match windows::ipv4_tcp_listeners() {
+            Some(rows) => classify_listeners(port, virtual_ip, &rows),
+            None => PortListenerState::Unknown,
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (port, virtual_ip);
+        PortListenerState::Unknown
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn listener_classification_covers_wildcard_virtual_loopback_and_port_filtering() {
+        let virtual_ip = Ipv4Addr::new(10, 66, 0, 7);
+        let p = 25565;
+        assert_eq!(
+            classify_listeners(p, virtual_ip, &[(Ipv4Addr::UNSPECIFIED, p)]),
+            PortListenerState::Any
+        );
+        assert_eq!(
+            classify_listeners(p, virtual_ip, &[(virtual_ip, p)]),
+            PortListenerState::Virtual
+        );
+        assert_eq!(
+            classify_listeners(p, virtual_ip, &[(Ipv4Addr::LOCALHOST, p)]),
+            PortListenerState::LoopbackOnly
+        );
+        assert_eq!(
+            classify_listeners(p, virtual_ip, &[(Ipv4Addr::new(192, 168, 1, 4), p)]),
+            PortListenerState::OtherOnly
+        );
+        assert_eq!(
+            classify_listeners(p, virtual_ip, &[(Ipv4Addr::UNSPECIFIED, 80)]),
+            PortListenerState::None
+        );
+        assert_eq!(
+            classify_listeners(
+                p,
+                virtual_ip,
+                &[
+                    (Ipv4Addr::LOCALHOST, 80),
+                    (Ipv4Addr::new(192, 168, 1, 4), p)
+                ]
+            ),
+            PortListenerState::OtherOnly
+        );
+        assert_eq!(
+            classify_listeners(
+                p,
+                virtual_ip,
+                &[(Ipv4Addr::UNSPECIFIED, 80), (virtual_ip, p)]
+            ),
+            PortListenerState::Virtual
+        );
+    }
+    #[cfg(windows)]
+    #[test]
+    fn real_windows_listener_table_observes_wildcard_and_loopback() {
+        use std::net::TcpListener;
+        let any = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        let any_port = any.local_addr().unwrap().port();
+        let virtual_ip = Ipv4Addr::new(10, 66, 0, 7);
+        assert_eq!(
+            inspect_tcp_listener(any_port, virtual_ip),
+            PortListenerState::Any
+        );
+        drop(any);
+        assert_eq!(
+            inspect_tcp_listener(any_port, virtual_ip),
+            PortListenerState::None
+        );
+        let local = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let local_port = local.local_addr().unwrap().port();
+        assert_eq!(
+            inspect_tcp_listener(local_port, virtual_ip),
+            PortListenerState::LoopbackOnly
+        );
+    }
+}

@@ -1,7 +1,9 @@
 // Shared transport/server core. These modules are portable and are all that
 // radrust-hub.exe / radrust-hub (Linux) link against.
 pub mod diagnostics;
+pub mod health;
 pub mod invite;
+pub mod ports;
 pub mod protocol;
 pub mod server;
 pub mod storage;

@@ -8,6 +8,7 @@ use tokio::sync::{mpsc, RwLock};
 
 use crate::diagnostics::{DiagnosticKind, PeerDiagnostic};
 use crate::invite::Invite;
+use crate::ports::PortListenerState;
 use crate::protocol::{PeerInfo, DEFAULT_MTU};
 use crate::storage::ClientProfile;
 use crate::topology::{TopologyRoute, TopologySnapshot};
@@ -39,6 +40,9 @@ pub struct PeerView {
     /// Recent RTT samples (oldest -> newest) for the connection-quality sparkline.
     #[serde(default)]
     pub latency_history: Vec<u16>,
+    /// Recent background RTT probe outcomes, oldest -> newest: 1 reply, 0 timeout.
+    #[serde(default)]
+    pub probe_outcomes: Vec<u8>,
     /// Outgoing direct-P2P attempts already made in the current retry series.
     #[serde(default)]
     pub p2p_attempts: u32,
@@ -96,6 +100,20 @@ pub struct Snapshot {
     /// Whether the currently connected hub negotiated topology_v1.
     #[serde(default)]
     pub topology_supported: bool,
+    /// Whether the current hub negotiated health_v1 (v0.4 port diagnostics).
+    #[serde(default)]
+    pub health_supported: bool,
+    /// Ephemeral replies to explicit TCP port checks while the graph is open.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub port_check_results: Vec<PortCheckResult>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct PortCheckResult {
+    pub from_ip: String,
+    pub request_id: u64,
+    pub listener: PortListenerState,
+    pub received_at_ms: u64,
 }
 
 #[derive(Debug)]
@@ -116,6 +134,12 @@ pub enum ClientCommand {
     },
     /// Ask the session to keep the room topology subscription active.
     WatchTopology(bool),
+    /// Route one explicit TCP listener query to a health_v1 participant.
+    CheckPort {
+        to_ip: String,
+        request_id: u64,
+        port: u16,
+    },
 }
 
 #[derive(Clone)]
@@ -166,6 +190,8 @@ impl ClientState {
             updated_at_ms: now_ms(),
             topology: None,
             topology_supported: false,
+            health_supported: false,
+            port_check_results: Vec::new(),
         };
         let state = Self {
             inner: Arc::new(Inner {
@@ -309,6 +335,7 @@ impl ClientState {
                     latency_ms: None,
                     latency_route: None,
                     latency_history: Vec::new(),
+                    probe_outcomes: Vec::new(),
                     p2p_attempts: 0,
                     p2p_next_retry_at_ms: None,
                     diagnostic: None,
@@ -337,6 +364,7 @@ impl ClientState {
                     latency_ms: None,
                     latency_route: None,
                     latency_history: Vec::new(),
+                    probe_outcomes: Vec::new(),
                     p2p_attempts: 0,
                     p2p_next_retry_at_ms: None,
                     diagnostic: None,
@@ -353,6 +381,7 @@ impl ClientState {
                 latency_ms: None,
                 latency_route: None,
                 latency_history: Vec::new(),
+                probe_outcomes: Vec::new(),
                 p2p_attempts: 0,
                 p2p_next_retry_at_ms: None,
                 diagnostic: None,
@@ -439,6 +468,11 @@ impl ClientState {
         if let Some(peer) = guard.peers.iter_mut().find(|p| p.ip == ip) {
             peer.latency_ms = Some(latency_ms);
             peer.latency_route = route;
+            peer.probe_outcomes.push(1);
+            let excess = peer.probe_outcomes.len().saturating_sub(24);
+            if excess > 0 {
+                peer.probe_outcomes.drain(0..excess);
+            }
             peer.latency_history
                 .push(latency_ms.min(u16::MAX as u32) as u16);
             let excess = peer.latency_history.len().saturating_sub(24);
@@ -447,6 +481,20 @@ impl ClientState {
             }
             guard.updated_at_ms = now_ms();
         }
+    }
+
+    /// Record one timed-out background probe without touching diagnostic results.
+    pub async fn record_peer_probe_miss(&self, ip: &str) {
+        self.mutate(|s| {
+            if let Some(peer) = s.peers.iter_mut().find(|peer| peer.ip == ip) {
+                peer.probe_outcomes.push(0);
+                if peer.probe_outcomes.len() > 24 {
+                    let excess = peer.probe_outcomes.len() - 24;
+                    peer.probe_outcomes.drain(0..excess);
+                }
+            }
+        })
+        .await;
     }
 
     /// Mark latency as stale after several unanswered probes. The numeric value
@@ -471,6 +519,47 @@ impl ClientState {
 
     pub fn topology_watch_requested(&self) -> bool {
         self.inner.topology_watch.load(Ordering::Relaxed)
+    }
+
+    pub async fn set_health_supported(&self, supported: bool) {
+        self.mutate(|s| s.health_supported = supported).await;
+    }
+
+    pub fn request_port_check(
+        &self,
+        to_ip: String,
+        request_id: u64,
+        port: u16,
+    ) -> Result<(), String> {
+        self.inner
+            .commands
+            .send(ClientCommand::CheckPort {
+                to_ip,
+                request_id,
+                port,
+            })
+            .map_err(|_| "VPN-клиент уже остановлен".to_string())
+    }
+
+    pub async fn record_port_check_result(
+        &self,
+        from_ip: String,
+        request_id: u64,
+        listener: PortListenerState,
+    ) {
+        self.mutate(|s| {
+            s.port_check_results.push(PortCheckResult {
+                from_ip,
+                request_id,
+                listener,
+                received_at_ms: now_ms(),
+            });
+            let excess = s.port_check_results.len().saturating_sub(64);
+            if excess > 0 {
+                s.port_check_results.drain(0..excess);
+            }
+        })
+        .await;
     }
 
     pub async fn set_topology_supported(&self, supported: bool) {
