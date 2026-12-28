@@ -559,7 +559,19 @@ fn helper_run(args: &[String]) -> Result<(), String> {
         .ok_or("helper: нет sha256")?
         .to_ascii_lowercase();
     let nonce = helper_arg(args, "--nonce").ok_or("helper: нет nonce")?;
-    let ready = PathBuf::from(helper_arg(args, "--ready-file").ok_or("helper: нет ready-file")?);
+    let ready_raw =
+        PathBuf::from(helper_arg(args, "--ready-file").ok_or("helper: нет ready-file")?);
+    let ready_parent = fs::canonicalize(
+        ready_raw
+            .parent()
+            .ok_or("helper: ready-file без каталога")?,
+    )
+    .map_err(|_| "helper: каталог ready-file недоступен")?;
+    let ready = ready_parent.join(
+        ready_raw
+            .file_name()
+            .ok_or("helper: ready-file без имени")?,
+    );
     if !valid_sha(&expected) || nonce.len() != 16 || !nonce.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("helper: некорректные параметры транзакции".into());
     }
@@ -586,9 +598,14 @@ fn helper_run(args: &[String]) -> Result<(), String> {
         let _ = fs::remove_file(&stage);
         return Err("helper: staged SHA-256 не совпадает".into());
     }
-    fs::File::open(&stage)
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&stage)
         .and_then(|f| f.sync_all())
-        .map_err(|_| "helper: не удалось синхронизировать staged файл")?;
+        .map_err(|_| {
+            let _ = fs::remove_file(&stage);
+            "helper: не удалось синхронизировать staged файл"
+        })?;
     fs::write(&ready, format!("{}", std::process::id()))
         .map_err(|_| "helper: не удалось подтвердить готовность")?;
     if !wait_for_parent(parent, 30_000) {
