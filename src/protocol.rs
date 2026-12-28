@@ -668,4 +668,65 @@ mod tests {
         };
         assert!(serde_json::to_vec(&error).unwrap().len() < MAX_CONTROL_FRAME);
     }
+
+    #[test]
+    fn framing_boundaries_and_malformed_json_never_panic() {
+        for length in [
+            0u32,
+            1,
+            MAX_CONTROL_FRAME as u32,
+            MAX_CONTROL_FRAME as u32 + 1,
+            u32::MAX,
+        ] {
+            let bytes = length.to_be_bytes();
+            let decoded = futures_lite_block_on_read(&bytes);
+            if length == 0 || length as usize > MAX_CONTROL_FRAME {
+                assert!(decoded.is_err(), "length {length}");
+            } else if length == 1 {
+                assert!(decoded.is_err());
+            }
+        }
+        let mut bad = Vec::new();
+        bad.extend_from_slice(&10u32.to_be_bytes());
+        bad.extend_from_slice(b"{\"type\":\"");
+        assert!(futures_lite_block_on_read(&bad).is_err());
+        let valid = serde_json::to_vec(&ServerControl::TopologyWatch { enabled: true }).unwrap();
+        let mut two = Vec::new();
+        for _ in 0..2 {
+            two.extend_from_slice(&(valid.len() as u32).to_be_bytes());
+            two.extend_from_slice(&valid);
+        }
+        let mut cursor = std::io::Cursor::new(two);
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            assert!(read_frame::<_, ServerControl>(&mut cursor).await.is_ok());
+            assert!(read_frame::<_, ServerControl>(&mut cursor).await.is_ok());
+            assert!(read_frame::<_, ServerControl>(&mut cursor).await.is_err());
+        });
+        let mut state = 0xA5A5_1234_u32;
+        for iteration in 0..2000 {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            let len = (state as usize) % 192;
+            let bytes: Vec<u8> = (0..len)
+                .map(|index| {
+                    ((state.rotate_left(index as u32 % 31) >> ((index % 4) * 8)) & 0xff) as u8
+                })
+                .collect();
+            let _ = serde_json::from_slice::<ServerControl>(&bytes);
+            let _ = serde_json::from_slice::<ClientControl>(&bytes);
+            assert!(iteration < 2000);
+        }
+    }
+
+    fn futures_lite_block_on_read(bytes: &[u8]) -> Result<ServerControl> {
+        let mut cursor = std::io::Cursor::new(bytes.to_vec());
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(async { read_frame(&mut cursor).await })
+    }
 }

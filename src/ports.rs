@@ -129,6 +129,17 @@ impl PendingPortChecks {
     }
 }
 
+/// Parse the explicit TCP port input without silently accepting overflow/zero.
+pub fn parse_tcp_port_input(input: &str) -> Result<u16, &'static str> {
+    if input.is_empty() || input.len() > 5 || !input.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err("Введите TCP-порт от 1 до 65535");
+    }
+    match input.parse::<u16>() {
+        Ok(port) if port > 0 => Ok(port),
+        _ => Err("Введите TCP-порт от 1 до 65535"),
+    }
+}
+
 /// Pure classification of observed local TCP listeners for one port.
 pub fn classify_listeners(
     port: u16,
@@ -429,5 +440,31 @@ mod tests {
         assert!(pending.authorize(now + Duration::from_millis(2), 3, target));
         pending.clear();
         assert!(!pending.authorize(now + Duration::from_millis(2), 2, target));
+    }
+
+    #[test]
+    fn tcp_port_input_accepts_only_decimal_range() {
+        for valid in ["1", "80", "25565", "65535", "00080"] {
+            assert!(parse_tcp_port_input(valid).is_ok(), "{valid}");
+        }
+        for invalid in [
+            "",
+            "0",
+            "000",
+            "65536",
+            "99999",
+            "100000",
+            "-1",
+            "+1",
+            " 1",
+            "1 ",
+            "1.5",
+            "abc",
+            "１２３",
+        ] {
+            assert!(parse_tcp_port_input(invalid).is_err(), "{invalid}");
+        }
+        assert_eq!(parse_tcp_port_input("25565"), Ok(25565));
+        assert_eq!(parse_tcp_port_input("00001"), Ok(1));
     }
 }

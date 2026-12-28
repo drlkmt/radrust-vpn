@@ -758,18 +758,15 @@ impl RadRustApp {
                             let port_response = port_response.on_hover_text("Один TCP-порт на выбранном клиенте (1–65535). Например 25565 для Minecraft Java. UDP-порты так не проверяются.");
                             if port_response.changed() {
                                 ui_state.port = None;
-                                ui_state.port_error = match ui_state.port_input.parse::<u16>() {
-                                    Ok(port) if port > 0 => None,
-                                    _ => Some("Введите TCP-порт от 1 до 65535".to_string()),
-                                };
+                                ui_state.port_error = parse_tcp_port_input(&ui_state.port_input).err().map(str::to_string);
                             }
                             let go_rect = Rect::from_min_size(Pos2::new(inspector.right() - 114.0, inspector.top() + 7.0), Vec2::new(98.0, 28.0));
                             let go_resp = ui.interact(go_rect, Id::new("topo_port_go"), Sense::click());
                             ipaint.rect_filled(go_rect, CornerRadius::same(RADIUS_SMALL), if go_resp.hovered() { SURFACE_HOVER } else { SURFACE_INPUT });
                             ipaint.text(go_rect.center(), Align2::CENTER_CENTER, "Проверить TCP", semibold_font(10.5), ACCENT_TEXT);
                             if go_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                                let parsed_port = ui_state.port_input.parse::<u16>().ok().filter(|port| *port > 0);
-                                ui_state.port_error = if parsed_port.is_none() { Some("Введите TCP-порт от 1 до 65535".to_string()) } else { None };
+                                let parsed_port = parse_tcp_port_input(&ui_state.port_input).ok();
+                                ui_state.port_error = parse_tcp_port_input(&ui_state.port_input).err().map(str::to_string);
                                 if let Some(port) = parsed_port {
                                     {
                                         let request_id = u64::from_le_bytes(radrust::util::random_bytes::<8>()).max(1);
