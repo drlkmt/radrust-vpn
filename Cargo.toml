@@ -1,6 +1,6 @@
 [package]
 name = "radrust-vpn"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 description = "Self-hosted encrypted virtual LAN with Windows clients and a cross-platform CLI hub, written in Rust"
 license = "MIT"
@@ -43,6 +43,7 @@ ed25519-dalek = { version = "2", features = ["rand_core"] }
 eframe = { version = "=0.31.1", default-features = false, features = ["glow", "default_fonts"] }
 libloading = "0.8"
 sha2 = "0.10"
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls-no-provider"] }
 
 [profile.release]
 opt-level = "s"
