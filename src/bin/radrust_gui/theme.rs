@@ -28,7 +28,6 @@ const DANGER: Color32 = Color32::from_rgb(236, 138, 147);
 const DANGER_FILL: Color32 = Color32::from_rgb(155, 77, 88);
 const DANGER_FILL_HOVER: Color32 = Color32::from_rgb(173, 86, 98);
 const DANGER_TINT: Color32 = Color32::from_rgb(49, 32, 39);
-const WARNING_TINT: Color32 = Color32::from_rgb(45, 39, 29);
 
 const AVATAR_BG: Color32 = Color32::from_rgb(41, 42, 53);
 
@@ -39,15 +38,30 @@ const TOPO_RELAY: Color32 = Color32::from_rgb(124, 156, 196);
 const TOPO_PENDING: Color32 = WARNING;
 const TOPO_UNKNOWN: Color32 = Color32::from_rgb(124, 121, 139);
 
-const RADIUS_SMALL: u8 = 6;
+const RADIUS_SMALL: u8 = 8;
+const RADIUS_TAG: u8 = 4;
 const RADIUS_MEDIUM: u8 = 10;
 const RADIUS_LARGE: u8 = 12;
 
-const WINDOW_W: f32 = 500.0;
-const WINDOW_H: f32 = 740.0;
+const WINDOW_W: f32 = 440.0;
+const WINDOW_H: f32 = 660.0;
+const TOPOLOGY_W: f32 = 920.0;
+const TITLEBAR_H: f32 = 38.0;
 
 fn semibold() -> FontFamily {
     FontFamily::Name(Arc::from("semibold"))
+}
+
+fn medium_family() -> FontFamily {
+    FontFamily::Name(Arc::from("medium"))
+}
+
+fn mono_family() -> FontFamily {
+    FontFamily::Name(Arc::from("mono-regular"))
+}
+
+fn mono_medium_family() -> FontFamily {
+    FontFamily::Name(Arc::from("mono-medium"))
 }
 
 fn regular_font(size: f32) -> FontId {
@@ -58,6 +72,18 @@ fn semibold_font(size: f32) -> FontId {
     FontId::new(size, semibold())
 }
 
+fn medium_font(size: f32) -> FontId {
+    FontId::new(size, medium_family())
+}
+
+fn mono_font(size: f32) -> FontId {
+    FontId::new(size, mono_family())
+}
+
+fn mono_medium_font(size: f32) -> FontId {
+    FontId::new(size, mono_medium_family())
+}
+
 fn label_regular(text: impl Into<String>, size: f32, color: Color32) -> RichText {
     RichText::new(text).size(size).color(color)
 }
@@ -66,37 +92,41 @@ fn label_semi(text: impl Into<String>, size: f32, color: Color32) -> RichText {
     RichText::new(text).size(size).color(color).family(semibold())
 }
 
+fn label_medium(text: impl Into<String>, size: f32, color: Color32) -> RichText {
+    RichText::new(text).size(size).color(color).family(medium_family())
+}
+
+fn label_mono(text: impl Into<String>, size: f32, color: Color32) -> RichText {
+    RichText::new(text).size(size).color(color).family(mono_family())
+}
+
 fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
-    let windir = std::env::var_os("WINDIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from("C:\\Windows"));
-    let specs = [
-        ("segoe-regular", "segoeui.ttf", Some(FontFamily::Proportional)),
-        ("segoe-semibold", "seguisb.ttf", None),
-        ("segoe-bold", "segoeuib.ttf", None),
-        ("consolas", "consola.ttf", Some(FontFamily::Monospace)),
+    // Embedded OFL fonts keep the «Список» proportions identical on every
+    // Windows installation. Standard egui fonts stay as glyph fallbacks.
+    let embedded: [(&str, &[u8]); 5] = [
+        ("onest-regular", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/fonts/Onest-Regular.ttf"))),
+        ("onest-medium", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/fonts/Onest-Medium.ttf"))),
+        ("onest-semibold", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/fonts/Onest-SemiBold.ttf"))),
+        ("plex-mono-regular", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/fonts/IBMPlexMono-Regular.ttf"))),
+        ("plex-mono-medium", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/fonts/IBMPlexMono-Medium.ttf"))),
     ];
-    for (name, filename, base_family) in specs {
-        let path = windir.join("Fonts").join(filename);
-        let Ok(bytes) = std::fs::read(path) else { continue };
-        fonts
-            .font_data
-            .insert(name.to_string(), Arc::new(FontData::from_owned(bytes)));
-        if let Some(family) = base_family {
-            fonts
-                .families
-                .entry(family)
-                .or_default()
-                .insert(0, name.to_string());
-        }
-        if name != "segoe-regular" && name != "consolas" {
-            fonts.families.insert(
-                FontFamily::Name(Arc::from(name.trim_start_matches("segoe-"))),
-                vec![name.to_string()],
-            );
-        }
+    for (name, bytes) in embedded {
+        fonts.font_data.insert(name.to_string(), Arc::new(FontData::from_static(bytes)));
     }
+    let default_prop = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    let default_mono = fonts.families.get(&FontFamily::Monospace).cloned().unwrap_or_default();
+    let with_fallback = |primary: &str, fallback: &[String]| -> Vec<String> {
+        let mut list = vec![primary.to_string()];
+        list.extend(fallback.iter().cloned());
+        list
+    };
+    fonts.families.insert(FontFamily::Proportional, with_fallback("onest-regular", &default_prop));
+    fonts.families.insert(FontFamily::Monospace, with_fallback("plex-mono-regular", &default_mono));
+    fonts.families.insert(semibold(), with_fallback("onest-semibold", &default_prop));
+    fonts.families.insert(medium_family(), with_fallback("onest-medium", &default_prop));
+    fonts.families.insert(mono_family(), with_fallback("plex-mono-regular", &default_mono));
+    fonts.families.insert(mono_medium_family(), with_fallback("plex-mono-medium", &default_mono));
     ctx.set_fonts(fonts);
 
     let mut style = (*ctx.style()).clone();
@@ -188,120 +218,4 @@ fn initial_letters(name: &str) -> String {
     } else {
         words.first().map(|w| w.chars().take(2).collect::<String>()).unwrap_or_else(|| "?".to_string()).to_uppercase()
     }
-}
-
-// Identity never relies on a rainbow palette: neutral circles with restrained
-// initials keep the roster calm; the owner accent is applied by the row.
-fn avatar_color(_ip: &str, _fallback: usize) -> Color32 {
-    AVATAR_BG
-}
-
-struct PowerPalette {
-    fill: Color32,
-    icon: Color32,
-}
-
-fn power_palette(state: &str, hovered: bool) -> PowerPalette {
-    match state {
-        "connected" => PowerPalette {
-            fill: if hovered { ACCENT_HOVER } else { ACCENT_PRESSED },
-            icon: Color32::WHITE,
-        },
-        "connecting" | "starting" | "reconnecting" => PowerPalette {
-            fill: WARNING_TINT,
-            icon: WARNING,
-        },
-        "error" => PowerPalette {
-            fill: DANGER_TINT,
-            icon: DANGER,
-        },
-        _ => PowerPalette {
-            fill: if hovered { SURFACE_HOVER } else { SURFACE_RAISED },
-            icon: TEXT_SECONDARY,
-        },
-    }
-}
-
-// Flat tonal power control. No gradients, glows, inner rim or glow animation.
-fn paint_power_button(painter: &egui::Painter, rect: Rect, state: &str, hovered: bool) {
-    let palette = power_palette(state, hovered);
-    let center = rect.center();
-    let outer = rect.width().min(rect.height()) * 0.5;
-    painter.circle_filled(center, outer, palette.fill);
-    let c = center + Vec2::new(0.0, 0.5);
-    let r = outer * 0.31;
-    let stroke = Stroke::new(3.0_f32, palette.icon);
-    let mut points = Vec::with_capacity(33);
-    for i in 0..=32 {
-        let angle = (-54.0_f32 + 288.0 * i as f32 / 32.0).to_radians();
-        points.push(c + Vec2::new(angle.cos() * r, angle.sin() * r));
-    }
-    painter.add(Shape::line(points, stroke));
-    painter.line_segment(
-        [Pos2::new(c.x, c.y - r * 1.28), Pos2::new(c.x, c.y + r * 0.10)],
-        Stroke::new(3.2_f32, palette.icon),
-    );
-}
-
-// Flat in-app brand tile: muted violet square, white bolt, no glow or sparkle.
-fn paint_brand_logo(painter: &egui::Painter, rect: Rect) {
-    let map = |p: (f32, f32)| rect.left_top() + Vec2::new(p.0 * rect.width(), p.1 * rect.height());
-    let radius = (rect.width().min(rect.height()) * 0.25).round() as u8;
-    painter.rect_filled(rect, CornerRadius::same(radius), ACCENT_PRESSED);
-    let triangles: [[(f32, f32); 3]; 4] = [
-        [(0.50, 0.43), (0.57, 0.14), (0.13, 0.57)],
-        [(0.50, 0.43), (0.13, 0.57), (0.50, 0.57)],
-        [(0.50, 0.57), (0.43, 0.86), (0.87, 0.43)],
-        [(0.50, 0.57), (0.87, 0.43), (0.50, 0.43)],
-    ];
-    for tri in &triangles {
-        let pts: Vec<Pos2> = tri.iter().map(|p| map(*p)).collect();
-        painter.add(Shape::convex_polygon(pts, Color32::WHITE, Stroke::NONE));
-    }
-}
-
-// Flat buttons with one unambiguous state change. The stroke parameter remains
-// for compatibility; primary and secondary buttons intentionally omit it.
-#[allow(clippy::too_many_arguments)]
-fn painted_button(
-    ui: &mut Ui,
-    width: f32,
-    height: f32,
-    label: &str,
-    fill: Color32,
-    hover_fill: Color32,
-    text_color: Color32,
-    font: FontId,
-    _stroke: Option<Stroke>,
-    enabled: bool,
-) -> Response {
-    let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), sense);
-    let hovered = enabled && response.hovered();
-    let bg = if !enabled {
-        SURFACE_RAISED
-    } else if hovered {
-        hover_fill
-    } else {
-        fill
-    };
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, CornerRadius::same(RADIUS_SMALL), bg);
-    let fg = if enabled { text_color } else { TEXT_MUTED };
-    let galley = painter.layout_no_wrap(label.to_string(), font, fg);
-    painter.galley(rect.center() - galley.size() / 2.0, galley, fg);
-    if enabled {
-        response.on_hover_cursor(CursorIcon::PointingHand)
-    } else {
-        response
-    }
-}
-
-fn text_input<'a>(value: &'a mut String, hint: &str, font_size: f32) -> TextEdit<'a> {
-    TextEdit::singleline(value)
-        .hint_text(RichText::new(hint).size(font_size).color(TEXT_MUTED))
-        .font(regular_font(font_size))
-        .text_color(TEXT_PRIMARY)
-        .margin(Margin::symmetric(12, 10))
-        .desired_width(f32::INFINITY)
 }
