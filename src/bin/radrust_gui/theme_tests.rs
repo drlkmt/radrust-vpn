@@ -36,10 +36,14 @@ mod theme_tests {
     }
 
     #[test]
-    fn semantic_colours_are_not_generic_decorative_aliases() {
-        assert_eq!(avatar_color("10.66.0.2", 2), AVATAR_BG);
-        assert_eq!(avatar_color("10.66.0.9", 9), AVATAR_BG);
-        assert_eq!(power_palette("offline", false).icon, TEXT_SECONDARY);
-        assert_ne!(power_palette("connected", false).fill, ACCENT_TEXT);
+    fn semantic_route_and_tag_colours_remain_readable() {
+        for (fg, bg) in [
+            (SUCCESS, lerp_color(SURFACE, SUCCESS, 0.12)),
+            (TOPO_RELAY, lerp_color(SURFACE, TOPO_RELAY, 0.15)),
+            (ACCENT_TEXT, lerp_color(SURFACE, ACCENT, 0.26)),
+        ] {
+            assert!(contrast(fg, bg) >= 4.5, "tag contrast for {fg:?} on {bg:?}");
+        }
+        assert!(contrast(TEXT_SECONDARY, AVATAR_BG) >= 4.5, "avatar initials must stay readable");
     }
 }

@@ -22,7 +22,7 @@ RadRust VPN — самостоятельная self-hosted альтернати�
 6. **Секреты не коммитить.** `server.json` хаба содержит приватный ключ; инвайты и профили клиентов тоже приватны. Состояние с `--state` храните вне Git; локальный `bin/radrust-hub-state/` уже игнорируется. Не выводите ключи, пароли и содержимое чужих профилей в отчёт.
 7. **Не перезаписывать готовые поставки случайной сборкой.** `cargo build/release` и `scripts\dev.cmd release` пишут в `target\release`. Файлы в `bin/` и `dist/` — подписанные контрольными суммами релизы; обновляйте их только сознательной release-процедурой вместе с `SHA256SUMS.txt` и проверками.
 8. **Не ломать совместимость протокола v2 без причины.** Опциональные поля `serde(default)` сохраняют связь со старыми клиентами/хабами. Периодический `PeerList` шлётся только при `roster_refresh: true`. Меняя формат на проводе, обновите тесты, документацию и версию протокола.
-9. **Палитра и движение — часть принятого дизайна.** Смотри [docs/DESIGN.md](docs/DESIGN.md). Основа нейтральная графитовая; приглушённый фиолетовый — только основной акцент и знак; яркий зелёный SUCCESS — только онлайн, подтверждение копирования IP и успех диагностики. Новые цвета добавляются семантическими токенами в `theme.rs`, не RGB-литералами в отрисовке. Комнаты — плоские карточки без цветных обводок, участники — плоские строки без рамок и подложек; RTT — число и тонкая нейтральная линия без полосок. ЛКМ-подтверждение — только цвет IP и inline-галочка; никаких колец, ripple, капсул, вспышек строки, шиммеров, спиннеров в диагностике, градиентов и 60-Гц декоративных анимаций. Честные сноски диагностики не удалять.
+9. **Палитра и движение — часть принятого дизайна.** Смотри [docs/DESIGN.md](docs/DESIGN.md). Основа нейтральная графитовая; приглушённый фиолетовый — только основной акцент и знак; яркий зелёный SUCCESS — только онлайн, подтверждение копирования IP, успех диагностики, локальный direct-маршрут (тег P2P в списке) и двусторонне подтверждённый P2P (линия/легенда топологии). Новые цвета добавляются семантическими токенами в `theme.rs`, не RGB-литералами в отрисовке. Актуальный интерфейс — **«Список» v5**: обычные экраны 440×660, топология 920×660, встроенные шрифты Onest + IBM Plex Mono (SIL OFL 1.1); комнаты и участники — плоские строки без карточек и рамок, RTT/jitter/потери — числовой строкой без спарклайна, меню и диагностика встраиваются под строку. ЛКМ-подтверждение — только цвет IP и inline-галочка; никаких колец, ripple, капсул, вспышек строки, шиммеров, спиннеров в диагностике, градиентов и 60-Гц декоративных анимаций. Честные сноски диагностики не удалять.
 10. **Честность в отчётах.** Не выдавайте clean-room реализацию за совместимую с Radmin. Не называйте RTT приложения ICMP ping. Не заявляйте, что проверены реальный Wintun, публичный NAT или Linux, если соответствующий прогон не выполнялся.
 11. **Диагностика участника честна по определению.** ЛКМ по строке копирует виртуальный IPv4; ПКМ открывает меню. «Проверить ping» — это 4 активных прикладных RTT-запроса RadRust (200 мс интервал, 1500 мс таймаут), не ICMP. «Проверить пересылку пакетов» — 3 синтетических IPv4-эха (protocol 253, RFC 3692, 200 мс интервал, 2000 мс таймаут) через реальный выбор P2P → relay fallback. Новый клиент перехватывает эхо до Wintun/TUN и отвечает по своему текущему маршруту; это не проверка драйвера Wintun или стека ОС. Старый участник не ответит. Диагностика не изменяет `Counters` и `latency_history`, ограничена rate limiter-ом и не является новым control-протоколом. Не добавляйте её результаты в обычный график RTT и не скрывайте оговорку в UI.
 
@@ -38,13 +38,13 @@ RadRust VPN — самостоятельная self-hosted альтернати�
 | TLS/QUIC | `src/tls.rs` | Сертификат хаба, TOFU, pinning, параметры QUIC |
 | Диагностика участника | `src/diagnostics.rs` | RTT-пробы, синтетическое IPv4-эхо RadRust data plane, статистика, rate limit |
 | Здоровье и порты | `src/health.rs`, `src/ports.rs` | Пассивные правила проблем, активные findings, TCP listener detector и матрица порта |
-| Топология комнаты | `src/topology.rs`, `src/bin/radrust_gui/topology_view.rs` | Opt-in самоотчёты, агрегатор P2P/relay-состояний, RTT/jitter, радиальный граф и анимации |
+| Топология комнаты | `src/topology.rs`, `src/bin/radrust_gui/topology_view.rs` | Opt-in самоотчёты, агрегатор P2P/relay-состояний, RTT/jitter, широкий focus-view 920×660: граф + здоровье 304 px + инспектор/TCP, анимации |
 | Windows-клиент | `src/client.rs`, `src/gui_backend.rs`, `src/state.rs` | Подключение, P2P hole punching, backoff, RTT, несколько комнат |
 | Сетевой адаптер | `src/tun.rs`, `src/wintun_embedded.rs` | Wintun, IP/маршрут, кэш DLL, SHA-256 и DACL |
-| GUI | `src/bin/radrust-gui.rs`, `src/bin/radrust_gui/theme.rs`, `theme_tests.rs`, `radrust_gui/topology_view.rs` | egui-экран, комнаты, сдержанная обратная связь, семантическая палитра и тесты контраста |
+| GUI | `src/bin/radrust-gui.rs`, `src/bin/radrust_gui/{theme,theme_tests,roster_widgets,roster_model,roster_main,roster_pages,topology_view,updater_view}.rs` | egui-интерфейс «Список» v5: 440×660, широкое окно топологии 920×660, встроенные шрифты Onest/IBM Plex Mono, встроенные меню/страницы, обновление, семантическая палитра и тесты |
 | CLI/веб | `src/main.rs`, `src/web.rs`, `web/` | Консольный клиент, loopback API с токеном, legacy-дашборд |
 | Инвайты/хранение | `src/invite.rs`, `src/storage.rs`, `src/util.rs` | Токены, атомарная запись, права файлов, hex |
-| Тесты | `tests/hub_integration.rs`, `#[cfg(test)]` в модулях | 5 QUIC-интеграционных и 49 unit-тестов на Windows (включая 2 теста дизайн-системы, 9 тестов топологии/протокола и 10 тестов здоровья/listener); 31 переносимых unit-теста в Linux/WSL |
+| Тесты | `tests/hub_integration.rs`, `#[cfg(test)]` в модулях | 73 теста на Windows (5 QUIC-интеграционных + 68 unit, включая 7 GUI-тестов «Списка»: 2 темы и 5 roster_model; 9 тестов топологии/протокола и 10 тестов здоровья/listener); 40 переносимых тестов в Linux/WSL |
 | E2E | `scripts/e2e.ps1` | Реальные процессы CLI-хаба/двух клиентов, ростер, HTTP/токен, статус |
 | История | `docs/RADMIN-REVERSE.md`, `docs/COMPATIBILITY.md`, `docs/VERIFICATION-*.md` | Что и как уже проверялось; сверяйте даты и исторические оговорки |
 
@@ -64,13 +64,13 @@ RadRust VPN — самостоятельная self-hosted альтернати�
 ```powershell
 .\scripts\dev.cmd doctor       # проверить инструменты и целостность Wintun
 .\scripts\dev.cmd verify       # rustfmt-check + clippy -D warnings + nextest
-.\scripts\dev.cmd test         # быстрые 54 теста через cargo-nextest
+.\scripts\dev.cmd test         # быстрые 73 теста через cargo-nextest
 .\scripts\dev.cmd test-cargo   # канонический cargo test --workspace --all-targets --locked
 .\scripts\dev.cmd release      # собрать target\release, не трогая bin/dist
 .\scripts\dev.cmd e2e          # реальный legacy CLI end-to-end
 .\scripts\dev.cmd audit        # RustSec-аудит Cargo.lock (см. ниже)
 .\scripts\dev.cmd coverage     # покрытие переносимого ядра в WSL
-.\scripts\dev.cmd linux verify # fmt+clippy+31 unit-теста в Ubuntu WSL
+.\scripts\dev.cmd linux verify # fmt+clippy+40 тестов в Ubuntu WSL
 ```
 
 Если политика запуска PowerShell мешает, `dev.cmd` сам вызывает дочерний Windows PowerShell с `-ExecutionPolicy Bypass`; глобальная политика не меняется. Прямые `cargo` команды тоже работают после обновления PATH; Cargo-алиасы: `cargo check-all`, `cargo nt`, `cargo lint`, `cargo fmt-check`. Cargo config направляет TMP/TEMP сборки в `.dev-tmp` внутри проекта — это важно для `ring`/GCC в ограниченных Windows-сессиях.
