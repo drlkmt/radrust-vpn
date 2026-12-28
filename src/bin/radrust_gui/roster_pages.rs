@@ -271,12 +271,15 @@ impl RadRustApp {
             let counters = snap.as_ref().map(|s| s.counters.clone()).unwrap_or_default();
             let reconnects = snap.as_ref().map(|s| s.reconnects).unwrap_or(0);
             let scroll_h = (ui.available_height() - 54.0).max(120.0);
-            egui::ScrollArea::vertical()
+            let scroll_w = ui.available_width();
+            let scroll = egui::ScrollArea::vertical()
                 .id_salt("roster_room_info_scroll")
                 .max_height(scroll_h)
                 .auto_shrink([false, false])
+                .drag_to_scroll(false)
                 .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
+                    // Резервируем полосу прокрутки, чтобы значения не уходили под неё.
+                    ui.set_width((scroll_w - 12.0).max(120.0));
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         let (dot, _) = ui.allocate_exact_size(Vec2::splat(7.0), Sense::hover());
@@ -316,6 +319,7 @@ impl RadRustApp {
                         roster_message(ui, if use_tun { "Wintun недоступен в текущем запуске." } else { "Wintun недоступен в текущем запуске: доступны только участники без IP-трафика." }, RosterMessageKind::Info);
                     }
                 });
+            roster_scroll_focus_ring(ui, scroll.id, scroll.inner_rect);
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
@@ -442,12 +446,15 @@ impl RadRustApp {
         Self::page_panel(ctx, |ui| {
             if roster_page_header(ui, "О программе") { back = true; }
             let scroll_h = (ui.available_height() - 54.0).max(120.0);
-            egui::ScrollArea::vertical()
+            let scroll_w = ui.available_width();
+            let scroll = egui::ScrollArea::vertical()
                 .id_salt("roster_about_scroll")
                 .max_height(scroll_h)
                 .auto_shrink([false, false])
+                .drag_to_scroll(false)
                 .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
+                    // Резервируем полосу прокрутки, чтобы рамка и текст не уходили под неё.
+                    ui.set_width((scroll_w - 12.0).max(120.0));
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 12.0;
                         let (rect, _) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
@@ -493,6 +500,7 @@ impl RadRustApp {
                     ui.add_space(8.0);
                     ui.add(egui::Label::new(label_regular("Шрифты Onest и IBM Plex Mono используются по лицензии SIL Open Font License 1.1.", 10.2, TEXT_MUTED)).wrap());
                 });
+            roster_scroll_focus_ring(ui, scroll.id, scroll.inner_rect);
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
@@ -541,14 +549,17 @@ impl RadRustApp {
                 .inner_margin(Margin::same(10))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    egui::ScrollArea::vertical()
+                    let scroll_w = ui.available_width();
+                    let scroll = egui::ScrollArea::vertical()
                         .id_salt("wintun_license_scroll")
                         .max_height(230.0)
                         .auto_shrink([false, true])
+                        .drag_to_scroll(false)
                         .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
+                            ui.set_width((scroll_w - 12.0).max(120.0));
                             ui.add(egui::Label::new(label_regular(radrust::wintun_embedded::EMBEDDED_WINTUN_LICENSE, 10.5, TEXT_SECONDARY)).wrap());
                         });
+                    roster_scroll_focus_ring(ui, scroll.id, scroll.inner_rect);
                 });
             let bottom = 34.0 + 16.0;
             let remaining = ui.available_height();
@@ -565,10 +576,12 @@ impl RadRustApp {
         let screen = ctx.screen_rect();
         let mut scrim_clicked = false;
         egui::Area::new(Id::new("roster_delete_scrim"))
-            .order(Order::Foreground)
+            // Затемнение всегда ниже карточки: иначе после клика по фону оно всплывает над ней.
+            .order(Order::Middle)
             .fixed_pos(Pos2::ZERO)
             .show(ctx, |ui| {
-                let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+                // Клик по затемнению закрывает окно; фокус остаётся на кнопках модального окна.
+                let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::CLICK);
                 let scrim = Rect::from_min_max(Pos2::new(rect.left(), rect.top() + TITLEBAR_H), rect.max);
                 ui.painter().rect_filled(scrim, CornerRadius::ZERO, Color32::from_black_alpha(178));
                 scrim_clicked = resp.clicked();

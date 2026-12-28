@@ -34,9 +34,27 @@ fn roster_keyboard_nav(ui: &Ui) -> bool {
 }
 
 fn roster_focus_ring(ui: &Ui, rect: Rect, response: &Response) {
+    roster_focus_ring_with(ui, rect, response, ACCENT_TEXT, 1.0);
+}
+
+fn roster_focus_ring_with(ui: &Ui, rect: Rect, response: &Response, color: Color32, width: f32) {
     if response.has_focus() && roster_keyboard_nav(ui) {
         ui.painter().rect_stroke(
             rect,
+            CornerRadius::same(RADIUS_SMALL),
+            Stroke::new(width, color),
+            StrokeKind::Inside,
+        );
+    }
+}
+
+/// Видимый фокус для встроенной полосы прокрутки egui: она сама фокусируется по Tab,
+/// но не рисует кольцо. Перетаскивание содержимого отключено (drag_to_scroll(false)),
+/// поэтому из внутренних элементов ScrollArea фокусируемой остаётся только полоса (id.with(1)).
+fn roster_scroll_focus_ring(ui: &Ui, scroll_id: Id, rect: Rect) {
+    if roster_keyboard_nav(ui) && ui.ctx().memory(|m| m.has_focus(scroll_id.with(1usize))) {
+        ui.painter().rect_stroke(
+            rect.expand(2.0),
             CornerRadius::same(RADIUS_SMALL),
             Stroke::new(1.0_f32, ACCENT_TEXT),
             StrokeKind::Inside,
@@ -236,7 +254,8 @@ fn paint_roster_titlebar(ctx: &egui::Context) {
         .frame(Frame::new().fill(CANVAS).inner_margin(Margin::symmetric(11, 0)))
         .show(ctx, |ui| {
             let full = ui.max_rect();
-            let drag = ui.interact(full, Id::new("titlebar_drag"), Sense::click_and_drag());
+            // Перетаскивание окна не должно быть остановкой Tab-навигации.
+            let drag = ui.interact(full, Id::new("titlebar_drag"), Sense::CLICK | Sense::DRAG);
             if drag.dragged() {
                 ctx.send_viewport_cmd(ViewportCommand::StartDrag);
             }
@@ -272,8 +291,11 @@ fn paint_roster_titlebar(ctx: &egui::Context) {
                     TEXT_MUTED
                 };
                 paint_roster_icon(ui.painter(), rect.center(), 11.0, icon, color);
-                let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-                if resp.clicked() {
+                roster_focus_ring(ui, rect, &resp);
+                let resp = resp
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text(if close { "Закрыть" } else { "Свернуть" });
+                if roster_clicked(ui, &resp) {
                     if close {
                         ctx.send_viewport_cmd(ViewportCommand::Close);
                     } else {
@@ -318,7 +340,12 @@ fn roster_button(ui: &mut Ui, width: f32, height: f32, label: &str, kind: Roster
     if border != Stroke::NONE {
         painter.rect_stroke(rect, radius, border, StrokeKind::Inside);
     }
-    roster_focus_ring(ui, rect, &response);
+    // На залитых акцентных кнопках фиолетовое кольцо сливается с фоном — используем светлое.
+    if enabled && matches!(kind, RosterButtonKind::Primary | RosterButtonKind::Danger) {
+        roster_focus_ring_with(ui, rect, &response, TEXT_PRIMARY, 2.0);
+    } else {
+        roster_focus_ring(ui, rect, &response);
+    }
     let size = if height <= 30.0 { 11.0 } else if height <= 34.0 { 12.0 } else { 13.0 };
     painter.text(rect.center(), Align2::CENTER_CENTER, label, medium_font(size), fg);
     if enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response }
@@ -358,7 +385,11 @@ fn roster_tool_button(ui: &mut Ui, icon: RosterIcon, label: &str, primary: bool,
     let painter = ui.painter_at(rect);
     if bg != Color32::TRANSPARENT { painter.rect_filled(rect, radius, bg); }
     if border != Stroke::NONE { painter.rect_stroke(rect, radius, border, StrokeKind::Inside); }
-    roster_focus_ring(ui, rect, &response);
+    if enabled && primary {
+        roster_focus_ring_with(ui, rect, &response, TEXT_PRIMARY, 2.0);
+    } else {
+        roster_focus_ring(ui, rect, &response);
+    }
     paint_roster_icon(&painter, Pos2::new(rect.left() + 10.0 + 7.0, rect.center().y), 14.0, icon, fg);
     painter.text(Pos2::new(rect.left() + 10.0 + 14.0 + 6.0, rect.center().y), Align2::LEFT_CENTER, label, font, fg);
     if enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response }
