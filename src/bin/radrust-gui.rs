@@ -33,6 +33,7 @@ use radrust::topology::{
 
 include!("radrust_gui/theme.rs");
 include!("radrust_gui/topology_view.rs");
+include!("radrust_gui/updater_view.rs");
 
 // Hierarchy through geometry: the room is the primary container, while
 // participants live in a shorter, borderless and indented list inside it.
@@ -377,8 +378,8 @@ struct RadRustApp {
 }
 
 impl RadRustApp {
-    fn new(cc: &eframe::CreationContext<'_>, backend: GuiBackend) -> Self {
-        install_fonts(&cc.egui_ctx);
+    fn from_context(ctx: &egui::Context, backend: GuiBackend) -> Self {
+        install_fonts(ctx);
         let model = backend.model();
         let known_rooms = model.store.networks.iter().map(|n| n.id.clone()).collect();
         let mut ordered: Vec<&SavedNetwork> = model.store.networks.iter().collect();
@@ -2885,13 +2886,9 @@ fn show_startup_error(message: &str) {
 }
 
 fn main() -> eframe::Result<()> {
-    let backend = match GuiBackend::start() {
-        Ok(backend) => backend,
-        Err(err) => {
-            show_startup_error(&format!("Не удалось запустить RadRust VPN:\n{err:#}"));
-            return Ok(());
-        }
-    };
+    if radrust::updater::is_helper_invocation() {
+        std::process::exit(radrust::updater::run_helper_cli());
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("RadRust VPN")
@@ -2911,7 +2908,7 @@ fn main() -> eframe::Result<()> {
     let result = eframe::run_native(
         "RadRust VPN",
         options,
-        Box::new(move |cc| Ok(Box::new(RadRustApp::new(cc, backend)))),
+        Box::new(move |cc| Ok(Box::new(RootApp::new(UpdaterApp::new(cc))))),
     );
     if let Err(err) = &result {
         show_startup_error(&format!("Не удалось открыть окно RadRust VPN:\n{err}"));

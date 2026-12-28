@@ -9,6 +9,8 @@ pub mod server;
 pub mod storage;
 pub mod tls;
 pub mod topology;
+#[cfg(windows)]
+pub mod updater;
 pub mod util;
 
 // Windows desktop client: Wintun, native egui GUI, local web dashboard and
