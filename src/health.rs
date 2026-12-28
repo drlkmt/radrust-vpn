@@ -1084,4 +1084,76 @@ mod tests {
             Some(HealthSeverity::Error)
         );
     }
+
+    #[test]
+    fn port_outcome_cartesian_matrix_has_single_positive_and_no_panics() {
+        let listeners = [
+            None,
+            Some(PortListenerState::Any),
+            Some(PortListenerState::Virtual),
+            Some(PortListenerState::LoopbackOnly),
+            Some(PortListenerState::OtherOnly),
+            Some(PortListenerState::None),
+            Some(PortListenerState::Unknown),
+        ];
+        let outcomes = [
+            TcpProbeOutcome::Open,
+            TcpProbeOutcome::Refused,
+            TcpProbeOutcome::Timeout,
+            TcpProbeOutcome::Unreachable,
+            TcpProbeOutcome::Error("x".into()),
+            TcpProbeOutcome::NotRun("no tun".into()),
+        ];
+        let mut positives = 0;
+        for listener in listeners {
+            for tcp in &outcomes {
+                let finding =
+                    evaluate_port("10.66.0.2", "Имя-как-IP-10.66.0.9", 25565, listener, tcp);
+                let positive = port_positive(listener, tcp);
+                assert_eq!(
+                    positive,
+                    finding.is_none(),
+                    "listener={listener:?} tcp={tcp:?}"
+                );
+                if positive {
+                    positives += 1;
+                    assert!(matches!(
+                        listener,
+                        Some(PortListenerState::Any | PortListenerState::Virtual)
+                    ));
+                }
+                if let Some(finding) = finding {
+                    assert!(finding.id.starts_with("port:10.66.0.2:25565:"));
+                    assert_eq!(finding.target_node_ips(), vec!["10.66.0.2"]);
+                    if matches!(tcp, TcpProbeOutcome::NotRun(_)) {
+                        assert_eq!(finding.severity, HealthSeverity::Info);
+                        let expected =
+                            if matches!(listener, None | Some(PortListenerState::Unknown)) {
+                                FindingCode::PortListenerUnknown
+                            } else {
+                                FindingCode::PortNotTested
+                            };
+                        assert_eq!(finding.code, expected);
+                    }
+                    assert!(!finding.detail.contains("обнаружен антивирус"));
+                }
+            }
+        }
+        assert_eq!(positives, 2);
+        let mut report = HealthReport::default();
+        for listener in listeners {
+            for tcp in &outcomes {
+                report.add_finding(evaluate_port("10.66.0.2", "X", 25565, listener, tcp));
+            }
+        }
+        assert!(report.errors + report.warnings + report.infos <= listeners.len() * outcomes.len());
+        assert_eq!(
+            report.visible(HealthFilter::All).len(),
+            report.findings.len()
+        );
+        assert!(report
+            .findings
+            .windows(2)
+            .all(|pair| pair[0].severity <= pair[1].severity));
+    }
 }

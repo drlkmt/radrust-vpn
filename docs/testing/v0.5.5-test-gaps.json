@@ -1,0 +1,528 @@
+{
+  "research": "RadRust VPN v0.5.5 testing and coverage research",
+  "baseline": "3671f7562144b00923a6083e545b4194539cb82f",
+  "date": "2026-12-28",
+  "mode": "research only; no tests/source implemented",
+  "candidates": [
+    {
+      "id": "TR-001",
+      "area": "protocol",
+      "risk": "high",
+      "title": "Границы длины и структуры control-кадра",
+      "test_type": "unit + property/fuzz",
+      "oracle": "Для length 0,1,MAX,MAX+1, truncated header/body, concatenated frames, invalid UTF8/JSON: ровно ожидаемый accept/reject и отсутствие panic/OOM",
+      "priority": "P0",
+      "required_seam": "Доступ к read_frame/write_frame уже есть; property generator"
+    },
+    {
+      "id": "TR-002",
+      "area": "protocol",
+      "risk": "high",
+      "title": "Полный serde-контракт всех вариантов ClientControl/ServerControl",
+      "test_type": "table + property roundtrip",
+      "oracle": "Каждый вариант и optional/default field сериализуется в документированный тег и восстанавливается; неизвестные поля игнорируются, неизвестный variant отклоняется",
+      "priority": "P0",
+      "required_seam": "Нет"
+    },
+    {
+      "id": "TR-003",
+      "area": "protocol",
+      "risk": "high",
+      "title": "Матрица capability topology_v1/health_v1/topology_chunked_v1",
+      "test_type": "table",
+      "oracle": "Старый/новый Register/Ok даёт ожидаемые negotiated bool; новые варианты никогда не отправляются неподдерживающему клиенту",
+      "priority": "P0",
+      "required_seam": "Нет"
+    },
+    {
+      "id": "TR-004",
+      "area": "ports",
+      "risk": "medium",
+      "title": "Классификация listener всех комбинаций адресов/портов",
+      "test_type": "table/property",
+      "oracle": "wildcard>virtual>loopback-only/other-only>none; фильтрация чужого порта; IPv6-only явно Unknown/ограничение",
+      "priority": "P1",
+      "required_seam": "Существующая pure classify_listeners"
+    },
+    {
+      "id": "TR-005",
+      "area": "ports",
+      "risk": "high",
+      "title": "Модель TTL/one-shot/limits PortCheckRegistry и PendingPortChecks",
+      "test_type": "model/property",
+      "oracle": "Любая последовательность issue/authorize/insert/clear при управляемых часах: только правильная непросроченная пара потребляется один раз, spoof не меняет состояние, размер ограничен",
+      "priority": "P0",
+      "required_seam": "Часы уже injectable; property generator"
+    },
+    {
+      "id": "TR-006",
+      "area": "ports",
+      "risk": "high",
+      "title": "GetExtendedTcpTable ошибки/границы буфера/утечки",
+      "test_type": "unit with FFI wrapper/fake or fault injection",
+      "oracle": "NULL, INSUFFICIENT_BUFFER, size=0/3/4, count overflow, truncated rows, success rows: None/Some без OOB/panic; проверка освобождения",
+      "priority": "P1",
+      "required_seam": "Обёртка над Win32 вызовом для инъекции ответа"
+    },
+    {
+      "id": "TR-007",
+      "area": "topology",
+      "risk": "high",
+      "title": "Свежесть и числовые границы агрегатора",
+      "test_type": "boundary + property",
+      "oracle": "3499/3500/3501 мс; metric 0/60000/60001; seq MAX/replay; loss0/100/101; attempts max+1; route mismatch не загрязняет поля",
+      "priority": "P0",
+      "required_seam": "Нет"
+    },
+    {
+      "id": "TR-008",
+      "area": "topology",
+      "risk": "high",
+      "title": "Полная таблица состояний P2P/relay/Switching/Unconfirmed/Unknown",
+      "test_type": "decision table/model",
+      "oracle": "Для всех пар направленных observations совпадают state, counts, route, samples; свойства симметрии пары",
+      "priority": "P0",
+      "required_seam": "Нет"
+    },
+    {
+      "id": "TR-009",
+      "area": "topology",
+      "risk": "high",
+      "title": "Ассемблер многочанкового снимка",
+      "test_type": "unit + property/fuzz",
+      "oracle": "Собранный из N≤1024 частей снимок равен исходному; дубль/перестановка/неверный total/revision/base64/длина/oversize отклоняются; новый transfer вытесняет старый",
+      "priority": "P0",
+      "required_seam": "Вынести inline ChunkAssembly из client.rs в portable функцию/тип"
+    },
+    {
+      "id": "TR-010",
+      "area": "topology",
+      "risk": "medium",
+      "title": "Размеры/раскладка/производительность больших графов",
+      "test_type": "property + benchmark invariants",
+      "oracle": "253/4096: finite, bounds, min spacing/hub clearance; счётчик построенных рёбер dense LOD ограничен; отсутствие квадратичных аллокаций скрытых кривых",
+      "priority": "P1",
+      "required_seam": "Чистая функция фильтра LOD/геометрии из topology_view"
+    },
+    {
+      "id": "TR-011",
+      "area": "health",
+      "risk": "high",
+      "title": "Каждый FindingCode: положительный и отрицательный случай",
+      "test_type": "table/model",
+      "oracle": "Для каждого кода ровно ожидаемый severity/title/ID/targets/suggestions; границы RTT75/76/140/141, jitter30/31/80/81, loss9/10/29/30; отсутствие ложных findings",
+      "priority": "P0",
+      "required_seam": "Нет"
+    },
+    {
+      "id": "TR-012",
+      "area": "health",
+      "risk": "high",
+      "title": "Правила relay-only/P2P disabled/legacy/Wintun и неопределённость",
+      "test_type": "decision table",
+      "oracle": "Не выдаёт имя антивируса, relay≠error, info не считается warning, unknown не превращается в ok; старые поля None обрабатываются явно",
+      "priority": "P0",
+      "required_seam": "Нет"
+    },
+    {
+      "id": "TR-013",
+      "area": "health",
+      "risk": "medium",
+      "title": "ID/targets/фильтры/дедупликация/слияние port finding",
+      "test_type": "unit + property",
+      "oracle": "Имя, равное IP, не меняет адресата; counts==len filters; добавление дубля идемпотентно; сортировка severity→id стабильна",
+      "priority": "P0",
+      "required_seam": "Нет"
+    },
+    {
+      "id": "TR-014",
+      "area": "health",
+      "risk": "high",
+      "title": "Полная матрица evaluate_port listener×TCP×reason",
+      "test_type": "decision table",
+      "oracle": "Для всех состояний достижимость/severity/title/positive; NotRun никогда не называется closed; Open+Any/Virtual единственный positive",
+      "priority": "P0",
+      "required_seam": "Нет"
+    },
+    {
+      "id": "TR-015",
+      "area": "ports/GUI",
+      "risk": "high",
+      "title": "Валидация поля TCP-порта",
+      "test_type": "unit + headless UI",
+      "oracle": "1/65535 приняты; empty,0,65536,65537,letters,spaces,ведущие нули,переполнение,>5 символов дают одну inline ошибку и не шлют команду",
+      "priority": "P1",
+      "required_seam": "Вынести parse_tcp_port_input из topology_view"
+    },
+    {
+      "id": "TR-016",
+      "area": "server",
+      "risk": "high",
+      "title": "Регистрация/аутентификация/неверные поля",
+      "test_type": "integration QUIC",
+      "oracle": "Неверная сеть/ключ/подпись/IP/protocol/имя отклоняются ожидаемым кодом; соединение закрыто; валидный получает IP/roster/capabilities",
+      "priority": "P0",
+      "required_seam": "Существующий Windows integration harness; расширить table"
+    },
+    {
+      "id": "TR-017",
+      "area": "server",
+      "risk": "high",
+      "title": "Capacity, освобождение мест, idle cleanup, handshake timeout",
+      "test_type": "integration with controlled time",
+      "oracle": "max_peers граница, отменённый/зависший handshake не утекает, PeerLeft освобождает место, idle network не держит ключ",
+      "priority": "P1",
+      "required_seam": "Возможны короткие настраиваемые таймауты/часы"
+    },
+    {
+      "id": "TR-018",
+      "area": "server",
+      "risk": "high",
+      "title": "Relay/Datagram валидация и fallback",
+      "test_type": "integration + property packet mutator",
+      "oracle": "Корректные IPv4 доставляются выбранному peer; spoof source, wrong subnet/dest, truncated, invalid IHL/length, unknown peer, self-loop отбрасываются без пересылки",
+      "priority": "P0",
+      "required_seam": "Существующий hub integration"
+    },
+    {
+      "id": "TR-019",
+      "area": "server",
+      "risk": "high",
+      "title": "Topology watch/report lifecycle и валидация входа",
+      "test_type": "integration + model",
+      "oracle": "0→1 watcher включает/очищает, 1→0 выключает; report от nonwatcher/legacy игнорируется; spoof/duplicate target/connected_at/seq/rate limit; cleanup PeerLeft",
+      "priority": "P0",
+      "required_seam": "Возможен unit around handlers после выделения state или QUIC harness"
+    },
+    {
+      "id": "TR-020",
+      "area": "server",
+      "risk": "high",
+      "title": "Chunk publication, mixed viewers, slow queue, oversized legacy",
+      "test_type": "integration + fault injection",
+      "oracle": "253-снимок: старый малый viewer получает legacy, chunked получает все части; старый oversized не disconnect; Full/Closed queue не паникует/не зависает, dirty восстанавливается",
+      "priority": "P0",
+      "required_seam": "Тестовый доступ к publish_topology/writer backpressure или configurable queue"
+    },
+    {
+      "id": "TR-021",
+      "area": "server",
+      "risk": "high",
+      "title": "End-to-end PortCheck authorization",
+      "test_type": "integration + adversarial clients",
+      "oracle": "Новый viewer→target получает результат; unsolicited/replay/wrong target/wrong id/expired/over-limit reply игнорируются; target leave очищает ожидания",
+      "priority": "P0",
+      "required_seam": "Публичный/тестовый registry доступ и raw client harness"
+    },
+    {
+      "id": "TR-022",
+      "area": "server",
+      "risk": "medium",
+      "title": "Shutdown, задачи и mutex poisoning",
+      "test_type": "integration/stress",
+      "oracle": "shutdown завершает accept/refresh/topology/writer без висящих задач; повторный вызов безопасен; ошибки не паникуют",
+      "priority": "P1",
+      "required_seam": "Возможны тестовые hooks/таймауты"
+    },
+    {
+      "id": "TR-023",
+      "area": "client",
+      "risk": "high",
+      "title": "P2P retry delay и jitter",
+      "test_type": "unit/property",
+      "oracle": "Все failed_attempts0..MAX, jitter0/0.5/1/out-of-range/NaN; границы fast/backoff/cap, симметричность/seed",
+      "priority": "P1",
+      "required_seam": "Уже pure функция; property generator"
+    },
+    {
+      "id": "TR-024",
+      "area": "client/state",
+      "risk": "high",
+      "title": "Фоновый RTT: direct/relay success/miss/restore/route change",
+      "test_type": "model/async unit",
+      "oracle": "Окна ≤24 на маршрут, misses не меняют Counters/latency_history успехов, loss% округление, latency_route совпадает, восстановление после ответа",
+      "priority": "P0",
+      "required_seam": "Возможны управляемые часы/вызов internal methods"
+    },
+    {
+      "id": "TR-025",
+      "area": "client/state",
+      "risk": "high",
+      "title": "Диагностика Ping/Forwarding: progress/replies/timeouts/cancel/dismiss",
+      "test_type": "async model + integration",
+      "oracle": "4 Ping/3 Forwarding, точные timeout_ms, loss/avg/min/max, mixed routes, оба результата сохраняются, Dismiss/leave/reconnect очищает, counters не меняются",
+      "priority": "P0",
+      "required_seam": "Выделить чистую state machine из run_session/ActiveDiagnostic"
+    },
+    {
+      "id": "TR-026",
+      "area": "client/state",
+      "risk": "high",
+      "title": "Audit scheduler generation/cancel/retry/backend reject",
+      "test_type": "model/property",
+      "oracle": "Старый terminal игнорируется; Running нового job принимается; backend error→skipped; stop не запускает следующие; повторный запуск независим; peer left/reconnect",
+      "priority": "P0",
+      "required_seam": "Вынести AuditState/drive_health_audit из egui в pure async/poll state machine"
+    },
+    {
+      "id": "TR-027",
+      "area": "client",
+      "risk": "high",
+      "title": "Reconnect/backoff/cleanup всех завершений",
+      "test_type": "integration/async model",
+      "oracle": "Disconnected→reconnecting→new session, Err→error; capabilities/topology/port/diagnostics очищены; desired watch повторно отправляется; tasks закрыты",
+      "priority": "P0",
+      "required_seam": "Injectable transport/session boundary"
+    },
+    {
+      "id": "TR-028",
+      "area": "client",
+      "risk": "medium",
+      "title": "Control reader partial frames/EOF/errors/backpressure",
+      "test_type": "async unit fake AsyncRead",
+      "oracle": "По байтам/много кадров/EOF/oversize: корректные события, нет busy-loop/потери, channel closed завершает задачу",
+      "priority": "P1",
+      "required_seam": "Fake stream уже возможен через generic read_frame"
+    },
+    {
+      "id": "TR-029",
+      "area": "state",
+      "risk": "high",
+      "title": "Snapshot/Profile serialization и отсутствие секретов",
+      "test_type": "unit/property",
+      "oracle": "Roundtrip всех полей; ephemeral topology/ports/diagnostics не попадают в persistence; unknown/missing fields defaults; huge histories ограничены",
+      "priority": "P1",
+      "required_seam": "Нет"
+    },
+    {
+      "id": "TR-030",
+      "area": "invite/storage",
+      "risk": "high",
+      "title": "Invite/profile corruption/truncation/permissions/atomicity",
+      "test_type": "unit/fs fault injection",
+      "oracle": "Tampered/expired/wrong version/oversize отклоняются; частичная запись не портит старый профиль; права только владелец; missing dir обрабатывается",
+      "priority": "P0",
+      "required_seam": "tmpfs и инъекция ошибок rename/write"
+    },
+    {
+      "id": "TR-031",
+      "area": "tls",
+      "risk": "high",
+      "title": "Сертификаты/TOFU/pinning/истёкшие/подменённые",
+      "test_type": "integration openssl/x509 fixtures",
+      "oracle": "Валидный self-signed допускается по модели; mismatch pin/identity/expired/malformed сертификат отвергается до данных; ключи не логируются",
+      "priority": "P0",
+      "required_seam": "Существующий QUIC harness + фикстуры"
+    },
+    {
+      "id": "TR-032",
+      "area": "tun/wintun",
+      "risk": "high",
+      "title": "Wintun error paths и resource cleanup",
+      "test_type": "mock FFI API table",
+      "oracle": "create/start/get_event/configure/allocate null failures освобождают ровно захваченное; ring size0/>u16; release вызывается; double-drop безопасен",
+      "priority": "P1",
+      "required_seam": "Обёртка/трейт для набора function pointers"
+    },
+    {
+      "id": "TR-033",
+      "area": "tun",
+      "risk": "high",
+      "title": "configure_interface netsh успех/частичный отказ",
+      "test_type": "integration admin or mock command runner",
+      "oracle": "Первый netsh fail→cleanup adapter/session; MTU best-effort; аргументы корректны; права/локализация",
+      "priority": "P2",
+      "required_seam": "Инъекция runner; реальный admin manual"
+    },
+    {
+      "id": "TR-034",
+      "area": "client/ports",
+      "risk": "high",
+      "title": "Реальный TCP probe outcomes open/refused/timeout/unreachable/error",
+      "test_type": "system admin integration",
+      "oracle": "На двух Wintun-клиентах listener0.0.0.0 порт→Open; stop→Refused/Timeout; loopback→LoopbackOnly; firewall drop→Timeout; no route→Unreachable",
+      "priority": "P0",
+      "required_seam": "Администраторская Windows-среда с двумя хостами/адаптерами"
+    },
+    {
+      "id": "TR-035",
+      "area": "main/web",
+      "risk": "high",
+      "title": "CLI args/help/error|legacy modes|web auth and parsing",
+      "test_type": "unit + integration HTTP",
+      "oracle": "Каждый флаг/конфликт/неизвестный аргумент; токен обязателен для API; неверный токен/метод/body limit/JSON/Content-Type/range; статика не выходит за root",
+      "priority": "P0",
+      "required_seam": "Выделить router/handlers pure; reqwest/curl loopback"
+    },
+    {
+      "id": "TR-036",
+      "area": "web UI",
+      "risk": "medium",
+      "title": "JS/CSS/HTML состояния и XSS",
+      "test_type": "browser automation + lint",
+      "oracle": "Все кнопки/копирование/статусы/ошибки/пустые состояния; данные экранируются; нет console errors; viewport mobile/desktop",
+      "priority": "P1",
+      "required_seam": "Playwright/headless Chromium отсутствует — проверить доступность"
+    },
+    {
+      "id": "TR-037",
+      "area": "GUI",
+      "risk": "high",
+      "title": "Headless-каркас egui: рендер всех экранов/состояний",
+      "test_type": "headless egui::Context::run semantic harness",
+      "oracle": "Синтетические GuiModel проходят все ветки; для каждого экрана проверяются ожидаемые Id/rect/text/state; нет panic/NaN/overflow/negative rect",
+      "priority": "P0",
+      "required_seam": "Выделить RadRustApp::new test constructor/без реального backend; deterministic RawInput/time"
+    },
+    {
+      "id": "TR-038",
+      "area": "GUI",
+      "risk": "high",
+      "title": "Главный экран: комнаты, строки, меню, диагностика",
+      "test_type": "interaction state tests",
+      "oracle": "Все RoomAction/PeerMenuChoice реализуют ровно одно действие; disabled условия; copy feedback850/120мс; `!` выбирает worst Ping/Forward/RTT; stale/reconnect",
+      "priority": "P0",
+      "required_seam": "Backend trait/fake inbox для проверки отправленных команд"
+    },
+    {
+      "id": "TR-039",
+      "area": "GUI",
+      "risk": "high",
+      "title": "Все модальные окна и клавиатура",
+      "test_type": "headless interaction",
+      "oracle": "Add/Settings/About/License/Forget/RoomInfo: validation/error/accept/cancel; Escape только верхний слой; Tab focus видим; размеры не переполняются",
+      "priority": "P1",
+      "required_seam": "Тот же harness + deterministic events"
+    },
+    {
+      "id": "TR-040",
+      "area": "GUI",
+      "risk": "high",
+      "title": "Топология: состояния/маршруты/легенда/частицы/reduced motion",
+      "test_type": "render-state + golden tests",
+      "oracle": "Все EdgeState получают ожидаемые цвет/pattern/LOD; пауза/REDUCE_MOTION убирает частицы; 16мс только открыто+focused+live; закрытое view не аллоцирует",
+      "priority": "P0",
+      "required_seam": "Чистый scene builder и доступ к paint instructions/frame timing"
+    },
+    {
+      "id": "TR-041",
+      "area": "GUI",
+      "risk": "high",
+      "title": "Топология: узлы/хаб/бейджи/focus/hover/zoom/pan/fit",
+      "test_type": "model + visual/golden",
+      "oracle": "Hitboxes совпадают; выбор/фон/double click/wheel фиксируют auto_fit; 0/1/2/40/80/253 узлов без перекрытия хаба; подписи/обрезка",
+      "priority": "P1",
+      "required_seam": "Headless raw pointer/wheel events, snapshot PNG"
+    },
+    {
+      "id": "TR-042",
+      "area": "GUI",
+      "risk": "high",
+      "title": "Health-панель: фильтры/скролл/карточки/выбор цели",
+      "test_type": "headless interaction",
+      "oracle": "Каждый filter показывает counts; long list scroll bounds; click Node/Edge порт finding выбирает правильный IP, не имя; problem count обновляется",
+      "priority": "P0",
+      "required_seam": "Вынести layout карточек в pure geometry"
+    },
+    {
+      "id": "TR-043",
+      "area": "GUI",
+      "risk": "high",
+      "title": "Port-check UI: все переходы и гонки",
+      "test_type": "headless fake clock/backend",
+      "oracle": "invalid→inline; pending; listener Unknown по1.5с; поздний reply до5с заменяет; TTL→Unknown; TCP each outcome; NotRun reason; смена узла/ввода/закрытия не меняет чужой probe",
+      "priority": "P0",
+      "required_seam": "Инъекция clock/channel в PortProbeUi + fake Backend"
+    },
+    {
+      "id": "TR-044",
+      "area": "GUI",
+      "risk": "medium",
+      "title": "Audit UI progress/stop/retry/backend errors",
+      "test_type": "headless model",
+      "oracle": "4 concurrent, stages Ping→Forwarding, progress, Стоп→Останавливаем→Stopped, retry fresh results, manual running skip, old terminal ignored",
+      "priority": "P0",
+      "required_seam": "TR-026 pure FSM + fake Backend"
+    },
+    {
+      "id": "TR-045",
+      "area": "GUI",
+      "risk": "medium",
+      "title": "Доступность и визуальная регрессия реальных пар",
+      "test_type": "contrast computation + golden",
+      "oracle": "Контраст текста/иконок/alpha на фактическом фоне ≥WCAG для размеров; status не только цветом; 100/125/150/200% DPI; reduced motion; no clipped glyphs",
+      "priority": "P1",
+      "required_seam": "Рендер-харнесс и стабильные golden без времени/случайности"
+    },
+    {
+      "id": "TR-046",
+      "area": "GUI/platform",
+      "risk": "medium",
+      "title": "Окно/DPI/resize/minimize/close lifecycle",
+      "test_type": "integration GUI smoke admin-free",
+      "oracle": "Открытие топологии 920×740, закрытие возвращает500×740; resize/minimize не ломают state; повторный open; shutdown без паник/висящих потоков",
+      "priority": "P2",
+      "required_seam": "Реальный процесс + скриншоты/лог; headless for logic"
+    },
+    {
+      "id": "TR-047",
+      "area": "diagnostics",
+      "risk": "medium",
+      "title": "Echo packet malformed/rate limiter/mixed routes",
+      "test_type": "property + existing unit",
+      "oracle": "Любые длины/флаги/token/sequence; exact rate burst/refill; replies only matching request/route; counters untouched",
+      "priority": "P1",
+      "required_seam": "Нет"
+    },
+    {
+      "id": "TR-048",
+      "area": "testing infrastructure",
+      "risk": "high",
+      "title": "Mutation testing критичных pure modules",
+      "test_type": "mutation campaign",
+      "oracle": "cargo-mutants на health/topology/ports/protocol/diagnostics/invite/util; каждый выживший мутант→новый тест или documented equivalent",
+      "priority": "P1",
+      "required_seam": "Установить cargo-mutants в отдельном плане; сейчас unavailable"
+    },
+    {
+      "id": "TR-049",
+      "area": "testing infrastructure",
+      "risk": "high",
+      "title": "Property/fuzz кампании парсеров/моделей",
+      "test_type": "proptest/cargo-fuzz",
+      "oracle": "Ни одного panic/hang/OOM на произвольных frames/IPv4/options/топологиях; shrinking сохраняет контрпример; seed в CI",
+      "priority": "P1",
+      "required_seam": "Добавить dev-dependency/инструмент в план реализации"
+    },
+    {
+      "id": "TR-050",
+      "area": "CI/coverage",
+      "risk": "high",
+      "title": "Раздельные coverage gates и отчёт по изменённым строкам",
+      "test_type": "CI instrumentation",
+      "oracle": "Portable llvm-cov с branch/region где возможно; Windows coverage или явно заменимый mutation/runtime proxy; падение при снижении покрытия и непокрытых новых ветвях",
+      "priority": "P1",
+      "required_seam": "Решение по Windows toolchain/инструменту в новом плане"
+    },
+    {
+      "id": "TR-051",
+      "area": "integration/live",
+      "risk": "high",
+      "title": "Детерминированный multi-client loopback стенд",
+      "test_type": "process/QUIC orchestration",
+      "oracle": "3–N клиентов: роли P2P/relay/legacy/old hub; health, audits, PortCheck, reconnect, chunk >1; повторяемые asserts без ручного PrintWindow",
+      "priority": "P1",
+      "required_seam": "Тестовый launch harness/протокол событий; debug hooks нельзя использовать как production feature"
+    },
+    {
+      "id": "TR-052",
+      "area": "manual/admin",
+      "risk": "high",
+      "title": "Wintun/TUN реальный трафик и внешние причины",
+      "test_type": "manual acceptance matrix",
+      "oracle": "Фактический IP ping/TCP/UDP, P2P/relay, firewall/антивирус, NAT/CGNAT, sleep/resume; фиксировать модель ОС/сети/результат",
+      "priority": "P0",
+      "required_seam": "Внешние машины/права; не заменяется mock"
+    }
+  ]
+}

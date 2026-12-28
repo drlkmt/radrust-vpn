@@ -24,7 +24,7 @@ use radrust::health::{
     evaluate_health, evaluate_port, listener_label, port_positive, Finding, HealthFilter,
     HealthSeverity, LocalDiagnostic, TcpProbeOutcome,
 };
-use radrust::ports::PortListenerState;
+use radrust::ports::{parse_tcp_port_input, PortListenerState};
 use radrust::state::{Counters, PeerView, ProbeOutcome, Snapshot};
 use radrust::topology::{
     jitter_from_history, radial_layout, TopologyEdge, TopologyEdgeSample, TopologyEdgeState,

@@ -2,6 +2,12 @@
 
 Формат основан на Keep a Changelog; версии следуют Semantic Versioning.
 
+## [0.6.0] — 2026-12-28
+
+### Tests / internal
+
+- Добавлены pure parser TCP-порта и 3 регрессионных теста: границы поля порта, malformed framing/2000 случайных входов без panic, полная Cartesian matrix listener×TCP-outcome. 64 Windows /40 переносимых тестов; документировано частичное выполнение исследования в docs/testing/TEST-IMPLEMENTATION-v0.6.0.md. Runtime-поведение намеренно не изменено, кроме эквивалентного использования pure parser GUI.
+
 ## [0.5.5] — 2026-12-28
 
 ### Performance
