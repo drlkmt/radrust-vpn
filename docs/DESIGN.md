@@ -1,5 +1,7 @@
 # RadRust GUI: дизайн-система «Список» v5
 
+> **Статус документа (30.12.2026):** это описание **реализованной** версии v0.8.0. Утверждённый целевой дизайн и все будущие изменения внешнего вида хранятся в [`design/penpot/`](../design/penpot/README.md): `radrust-vpn-0.8.0.penpot`, `design-system.json`, `manifest.json`, `APPROVALS.md`. Менять дизайн напрямую в коде/документации без согласования через Penpot и обновления `ui-lock.json` запрещено (CI `design-integrity`). Утверждённые расхождения текущего кода с Penpot собраны в `design/penpot/CHANGE_BACKLOG.md` (CB-001…CB-010) и будут внедряться отдельным планом.
+
 Документ фиксирует действующий визуальный язык нативного Windows GUI (`radrust.exe`, egui/eframe 0.31.1). Утверждённое пользователем направление — **«Список» v5** из Design Lab: тихий плоский интерфейс, где обычные экраны остаются узкими вертикальными **440×660**, а топология — единственное широкое окно **920×660**. Сервер, протокол и логика действий не меняются.
 
 Исходники: `src/bin/radrust-gui.rs` и `src/bin/radrust_gui/` (`theme.rs`, `roster_widgets.rs`, `roster_model.rs`, `roster_main.rs`, `roster_pages.rs`, `topology_view.rs`, `updater_view.rs`). Визуальный эталон — `design-lab/concepts/roster/` (v5); при расхождении макета с продуктовыми инвариантами приоритет у `AGENTS.md`.

@@ -22,6 +22,8 @@
 *.profraw
 *.profdata
 *.log
+__pycache__/
+*.pyc
 /.scratch/
 
 # Environment and editor-local overrides

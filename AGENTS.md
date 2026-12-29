@@ -29,6 +29,8 @@ RadRust VPN — самостоятельная self-hosted альтернати�
 
 12. **Топология честна и эфемерна.** `TopologyWatch`/`TopologyReport`/`TopologySnapshot` — только negotiated `topology_v1`, протокол остаётся v2; старым клиентам новые варианты не отправляются, новый клиент со старым хабом показывает только локальный fallback. Сбор идёт только при активных watcher-ах, отчёты очищаются при PeerLeft/закрытии view и не пишутся в профиль. P2P подтверждается только обоими свежими отчётами; RTT используется лишь при совпадении `latency_route` с маршрутом ребра. Граф не должен выдумывать рёбра/метрики. Анимации разрешены только в открытом активном focus-view, с паузой/`RADRUST_REDUCE_MOTION`; на главном экране политика v0.2 без изменений.
 
+13. **Дизайн — версионируемый источник истины в Penpot.** Утверждённый дизайн хранится в `design/penpot/radrust-vpn-0.8.0.penpot` вместе с `manifest.json`, `APPROVALS.md`, `design-system.json` и `ui-lock.json`. Нельзя менять внешний вид (цвета, геометрию, тексты, иконки, раскладку, скриншоты, шрифты, знак) напрямую в `src/bin/radrust_gui/**`, `docs/DESIGN.md`, `docs/screenshots/roster-*.png` или `assets/`: сначала изменение должно быть согласовано и зафиксировано через Penpot (`scripts/design/freeze_design.py --approve ...`), затем реализовано по одобренному CB-пункту с `scripts/design/update_ui_lock.py --ref CB-xxx`. Перед сдачей UI-изменений обязательны `python scripts/design/verify_design.py` (или `scripts\dev.cmd design-check`) и `guard_design_diff.py`; правило и процедура — в `design/penpot/README.md`. Исключение: технические исправления, не меняющие внешний вид, но они не должны менять залоченные файлы без одобренного CB.
+
 ## Карта исходников
 
 | Область | Где смотреть | Назначение |

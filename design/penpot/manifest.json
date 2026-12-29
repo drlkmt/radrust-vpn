@@ -1,0 +1,363 @@
+{
+  "schemaVersion": 1,
+  "designVersion": "0.8.0",
+  "revision": 1,
+  "status": "approved",
+  "approvedAt": "2026-12-29T21:31:14Z",
+  "approvedBy": "drlkmt",
+  "approvalNote": "Утверждение текущего дизайна 0.8.0 после 26 решённых комментариев Penpot",
+  "penpot": {
+    "version": "2.20.1",
+    "project": "RadRust VPN — Design 0.8.0",
+    "file": "RadRust VPN 0.8.0 — UI",
+    "archiveFormat": "penpot/export-files",
+    "archiveVersion": 1
+  },
+  "artifacts": {
+    "penpotFile": {
+      "path": "radrust-vpn-0.8.0.penpot",
+      "sha256": "cf72161c9da75da7b604131ee74962800104d3fb3291c9924eee1e977e75b18a",
+      "bytes": 5043590
+    },
+    "designSystem": {
+      "path": "design-system.json",
+      "sha256": "4c3dbe406da6929fc238296602f5954225042866fae637f71d9742c15b86c1ed",
+      "bytes": 19866
+    },
+    "designSpecMarkdown": {
+      "path": "design-spec.md",
+      "sha256": "da62f7a93a48536fecfa8f269d6caff9808a028902b9aa7409dd029d73b8fd29"
+    },
+    "designSpecJson": {
+      "path": "design-spec.json",
+      "sha256": "ced90e10ae733b981be6462e2a977f445dab5011eeaf971606bd23ed05ac7410"
+    }
+  },
+  "inventory": {
+    "pages": [
+      {
+        "index": 0,
+        "name": "Основы",
+        "boards": [
+          {
+            "name": "Tokens / Colors",
+            "type": "frame",
+            "width": 1000.0,
+            "height": 700.0
+          },
+          {
+            "name": "Typography",
+            "type": "frame",
+            "width": 620.0,
+            "height": 870.0
+          },
+          {
+            "name": "Spacing & Radii",
+            "type": "frame",
+            "width": 1000.0,
+            "height": 520.0
+          },
+          {
+            "name": "Icons",
+            "type": "frame",
+            "width": 620.0,
+            "height": 360.0
+          }
+        ]
+      },
+      {
+        "index": 1,
+        "name": "Компоненты",
+        "boards": [
+          {
+            "name": "01 · Buttons",
+            "type": "frame",
+            "width": 920.0,
+            "height": 370.0
+          },
+          {
+            "name": "02 · Inputs",
+            "type": "frame",
+            "width": 920.0,
+            "height": 380.0
+          },
+          {
+            "name": "03 · Avatars, Tags, Badges",
+            "type": "frame",
+            "width": 920.0,
+            "height": 300.0
+          },
+          {
+            "name": "04 · Room & Participant rows",
+            "type": "frame",
+            "width": 920.0,
+            "height": 820.0
+          },
+          {
+            "name": "05 · Menus & Diagnostics",
+            "type": "frame",
+            "width": 920.0,
+            "height": 840.0
+          },
+          {
+            "name": "06 · Modal & Feedback",
+            "type": "frame",
+            "width": 920.0,
+            "height": 790.0
+          },
+          {
+            "name": "07 · Health rows & Filters",
+            "type": "frame",
+            "width": 920.0,
+            "height": 530.0
+          },
+          {
+            "name": "08 · Inspector & TCP form",
+            "type": "frame",
+            "width": 920.0,
+            "height": 640.0
+          },
+          {
+            "name": "09 · Topology nodes & edges",
+            "type": "frame",
+            "width": 920.0,
+            "height": 640.0
+          }
+        ]
+      },
+      {
+        "index": 2,
+        "name": "Экраны 440×660",
+        "boards": [
+          {
+            "name": "Main / Connected 2 peers",
+            "type": "frame",
+            "width": 440.0,
+            "height": 660.0
+          },
+          {
+            "name": "Main / Empty",
+            "type": "frame",
+            "width": 440.0,
+            "height": 660.0
+          },
+          {
+            "name": "Main / Collapsed + room menu",
+            "type": "frame",
+            "width": 440.0,
+            "height": 660.0
+          },
+          {
+            "name": "Main / Peer menu",
+            "type": "frame",
+            "width": 440.0,
+            "height": 660.0
+          },
+          {
+            "name": "Main / Diagnostics passed",
+            "type": "frame",
+            "width": 440.0,
+            "height": 660.0
+          },
+          {
+            "name": "Delete / Confirm",
+            "type": "frame",
+            "width": 440.0,
+            "height": 660.0
+          },
+          {
+            "name": "Delete / Done",
+            "type": "frame",
+            "width": 440.0,
+            "height": 660.0
+          },
+          {
+            "name": "Add network / Filled",
+            "type": "frame",
+            "width": 440.0,
+            "height": 660.0
+          },
+          {
+            "name": "Add network / Validation",
+            "type": "frame",
+            "width": 440.0,
+            "height": 660.0
+          },
+          {
+            "name": "Add network / Admin",
+            "type": "frame",
+            "width": 440.0,
+            "height": 660.0
+          },
+          {
+            "name": "Settings",
+            "type": "frame",
+            "width": 440.0,
+            "height": 660.0
+          },
+          {
+            "name": "Room Info / Single",
+            "type": "frame",
+            "width": 440.0,
+            "height": 660.0
+          },
+          {
+            "name": "Room Info / Multi",
+            "type": "frame",
+            "width": 440.0,
+            "height": 660.0
+          },
+          {
+            "name": "About",
+            "type": "frame",
+            "width": 440.0,
+            "height": 660.0
+          },
+          {
+            "name": "Wintun License",
+            "type": "frame",
+            "width": 440.0,
+            "height": 660.0
+          }
+        ]
+      },
+      {
+        "index": 3,
+        "name": "Топология 920×660",
+        "boards": [
+          {
+            "name": "Topology / Self selected",
+            "type": "frame",
+            "width": 920.0,
+            "height": 660.0
+          },
+          {
+            "name": "Topology / Peer + TCP",
+            "type": "frame",
+            "width": 920.0,
+            "height": 660.0
+          },
+          {
+            "name": "Topology / Errors empty",
+            "type": "frame",
+            "width": 920.0,
+            "height": 660.0
+          }
+        ]
+      },
+      {
+        "index": 4,
+        "name": "Обновление",
+        "boards": [
+          {
+            "name": "Checking",
+            "type": "frame",
+            "width": 440.0,
+            "height": 660.0
+          },
+          {
+            "name": "Required",
+            "type": "frame",
+            "width": 440.0,
+            "height": 660.0
+          },
+          {
+            "name": "Downloading 43%",
+            "type": "frame",
+            "width": 440.0,
+            "height": 660.0
+          },
+          {
+            "name": "Installing",
+            "type": "frame",
+            "width": 440.0,
+            "height": 660.0
+          },
+          {
+            "name": "Failed",
+            "type": "frame",
+            "width": 440.0,
+            "height": 660.0
+          }
+        ]
+      },
+      {
+        "index": 5,
+        "name": "Референсы",
+        "boards": [
+          {
+            "name": "References / Official screenshots",
+            "type": "frame",
+            "width": 2080.0,
+            "height": 3712.0
+          }
+        ]
+      }
+    ],
+    "counts": {
+      "pages": 6,
+      "boards": 37,
+      "components": 61,
+      "tokens": 31,
+      "colors": 22,
+      "typographies": 12,
+      "archiveComponentEntries": 98
+    }
+  },
+  "codeContract": {
+    "themeFile": "src/bin/radrust_gui/theme.rs",
+    "fontDir": "assets/fonts",
+    "semanticColorTokens": [
+      "ACCENT",
+      "ACCENT_HOVER",
+      "ACCENT_PRESSED",
+      "ACCENT_TEXT",
+      "AVATAR_BG",
+      "BORDER_CONTROL",
+      "CANVAS",
+      "DANGER",
+      "DANGER_FILL",
+      "DANGER_FILL_HOVER",
+      "HAIRLINE",
+      "SUCCESS",
+      "SURFACE",
+      "SURFACE_HOVER",
+      "SURFACE_INPUT",
+      "SURFACE_RAISED",
+      "TEXT_MUTED",
+      "TEXT_PRIMARY",
+      "TEXT_SECONDARY",
+      "TOPO_RELAY",
+      "TOPO_UNKNOWN",
+      "WARNING"
+    ],
+    "radii": {
+      "large": 12,
+      "medium": 10,
+      "small": 8,
+      "tag": 4
+    },
+    "windows": {
+      "WINDOW_W": 440,
+      "WINDOW_H": 660,
+      "TOPOLOGY_W": 920,
+      "TITLEBAR_H": 38
+    },
+    "requiredTechnology": "penpot/2.20.1",
+    "derivedCodeTokens": [
+      "DANGER_TINT",
+      "TOPO_P2P",
+      "TOPO_PENDING"
+    ],
+    "archiveFileId": "f4e3dd5d-ec7e-81f9-8009-2baad1d6f36e",
+    "archiveFile": "RadRust VPN 0.8.0 — UI",
+    "archiveGeneratedBy": "penpot/2.20.1"
+  },
+  "uiPolicy": {
+    "sourceOfTruth": "design/penpot/radrust-vpn-0.8.0.penpot",
+    "lockFile": "design/penpot/ui-lock.json",
+    "approvedChangesFile": "design/penpot/approved-changes.json",
+    "ledgerFile": "design/penpot/APPROVALS.md",
+    "rule": "UI/design changes require an approved Penpot change and an updated ui-lock.json reference."
+  }
+}

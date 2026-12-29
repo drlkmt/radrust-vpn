@@ -154,4 +154,6 @@ cd radrust-vpn
 
 Для разработки из исходников: `scripts\dev.cmd doctor`, `scripts\dev.cmd verify`, `scripts\dev.cmd release` — подробности в [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
-Полезные ссылки: [архитектура и протокол](docs/ARCHITECTURE.md), [дизайн GUI](docs/DESIGN.md), [проверка релиза «Список» v5](docs/VERIFICATION-ROSTER-v1.md), [история изменений](CHANGELOG.md), [процесс выпуска](docs/RELEASING.md), [лицензия MIT](LICENSE), [лицензия Wintun](bin/WINTUN-LICENSE.txt).
+Полезные ссылки: [архитектура и протокол](docs/ARCHITECTURE.md), [дизайн GUI](docs/DESIGN.md), [Penpot-дизайн и регламент изменений](design/penpot/README.md), [проверка релиза «Список» v5](docs/VERIFICATION-ROSTER-v1.md), [история изменений](CHANGELOG.md), [процесс выпуска](docs/RELEASING.md), [лицензия MIT](LICENSE), [лицензия Wintun](bin/WINTUN-LICENSE.txt).
+
+Утверждённый дизайн — часть репозитория: `design/penpot/radrust-vpn-0.8.0.penpot` и `design-system.json`. Любое изменение внешнего вида сначала согласуется в Penpot, затем фиксируется через `scripts/design/freeze_design.py` и `update_ui_lock.py --ref CB-xxx`; проверка — `python scripts/design/verify_design.py` или `scripts\dev.cmd design-check` (входит в `verify`).

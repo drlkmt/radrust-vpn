@@ -201,7 +201,28 @@ function Invoke-Audit {
     Invoke-Cargo @('audit', '--file', 'Cargo.lock')
 }
 
+function Resolve-Python {
+    $py = Get-Command py.exe -ErrorAction SilentlyContinue
+    if ($py) { return @{ Exe = $py.Source; Prefix = @('-3') } }
+    foreach ($name in @('python.exe', 'python3.exe')) {
+        $cmd = Get-Command $name -ErrorAction SilentlyContinue
+        if ($cmd) { return @{ Exe = $cmd.Source; Prefix = @() } }
+    }
+    throw 'Python 3 was not found. Install Python 3 or run scripts/design/verify_design.py with any Python 3 interpreter.'
+}
+
+function Invoke-DesignCheck {
+    $py = Resolve-Python
+    $pyArgs = @()
+    if ($py.Prefix) { $pyArgs += $py.Prefix }
+    $pyArgs += 'scripts/design/verify_design.py'
+    Write-Host ("[python] " + ($pyArgs -join ' ')) -ForegroundColor DarkGray
+    & $py.Exe @pyArgs
+    if ($LASTEXITCODE -ne 0) { throw "design check exited with code $LASTEXITCODE" }
+}
+
 function Invoke-Verify {
+    Invoke-DesignCheck
     Invoke-Cargo @('fmt', '--all', '--', '--check')
     Invoke-Cargo @('clippy', '--workspace', '--all-targets', '--locked', '--', '-D', 'warnings')
     Invoke-Tests
@@ -228,7 +249,8 @@ RadRust developer tasks
   .\scripts\dev.cmd lint            Clippy with warnings treated as errors
   .\scripts\dev.cmd test            Fast tests via cargo-nextest
   .\scripts\dev.cmd test-cargo      Canonical cargo test (all targets, locked)
-  .\scripts\dev.cmd verify          fmt-check + clippy + nextest
+  .\scripts\dev.cmd design-check    Verify approved Penpot design bundle and UI lock
+  .\scripts\dev.cmd verify          design-check + fmt-check + clippy + nextest
   .\scripts\dev.cmd build           Build Windows debug binaries
   .\scripts\dev.cmd release         Build optimized Windows binaries (does not modify bin/dist)
   .\scripts\dev.cmd audit           Scan Cargo.lock with RustSec advisories
@@ -256,6 +278,7 @@ try {
             'lint'        { Invoke-Cargo @('clippy', '--workspace', '--all-targets', '--locked', '--', '-D', 'warnings') }
             'test'        { Invoke-Tests }
             'test-cargo'  { Invoke-Cargo @('test', '--workspace', '--all-targets', '--locked') }
+            'design-check' { Invoke-DesignCheck }
             'verify'      { Invoke-Verify }
             'build'       { Invoke-Cargo @('build', '--bins', '--locked') }
             'release'     {
