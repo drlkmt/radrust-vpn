@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "designRevision": 1,
-  "generatedAt": "2026-12-30T04:55:26Z",
+  "generatedAt": "2026-12-30T11:42:42Z",
   "baseline": false,
   "lastApprovedRefs": [
     "CB-001",
@@ -15,7 +15,7 @@
     "CB-009",
     "CB-010"
   ],
-  "note": "Release v0.9.0 metadata; approved Penpot design revision 1 (CB-001..CB-010)",
+  "note": "Release v0.9.1 metadata; approved Penpot design revision 1 (CB-001..CB-010)",
   "files": {
     "assets/fonts/IBMPlexMono-Medium.ttf": "a9b4c49bb299e05b5f6c481e7fb5e78943d2793249a0c8874ab574a2d1ea6755",
     "assets/fonts/IBMPlexMono-Regular.ttf": "6a3412f058c7d8dfd9170c41e85ade48e5156ecb89356110ca57a0a27734af46",
@@ -26,7 +26,7 @@
     "assets/fonts/Onest-SemiBold.ttf": "030d1bae9b38f45a1d821bf9d76006450982b41c3ab96cd0c72960e01e674436",
     "assets/radrust-icon-64.rgba": "d102fdd123a76884713f70b4e1dc19a27a516c327fba9fe9773b81c3e34b4acf",
     "assets/radrust-icon.png": "1ecf9595a4cd1098ca55e1b687a24d6f0e48e336258aeef7c744a18ead9da294",
-    "docs/DESIGN.md": "3f4b349d6094bc0b74952c8d565c728a8c4e68f12d206a22e2fb445d80939e23",
+    "docs/DESIGN.md": "e862d7962682ab4d5da182966ed093fd73d729a81e2e4ef87453ed0c7dfe297e",
     "docs/screenshots/roster-about.png": "32fec1802b2ec1a1a9d76c82ed5a03319f258b23d46923dd0a12552c26b33903",
     "docs/screenshots/roster-add.png": "d836b9e29bb2853f072bdd7e77c34a31b2299cde53ac8101b58012ef463a4b99",
     "docs/screenshots/roster-delete-room.png": "b979b9d9bd4113ecf1b25404dbbaa2da5c544428023b5627f8cf3ade8501e3f3",

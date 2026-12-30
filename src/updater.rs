@@ -428,6 +428,20 @@ fn show_helper_error(message: &str) {
 const MOVEFILE_REPLACE_EXISTING: u32 = 1;
 const MOVEFILE_WRITE_THROUGH: u32 = 8;
 
+/// Resolve the downloaded update and ensure it stays inside the updater root.
+/// Both paths must be canonicalized: on Windows `fs::canonicalize` returns a
+/// verbatim (\\?\\) path, while `updater_root()` is an ordinary path.
+fn installer_source_within_root(download: &Path, root: &Path) -> Result<PathBuf, String> {
+    let source = fs::canonicalize(download)
+        .map_err(|_| "Скачанный файл обновления не найден".to_string())?;
+    let canonical_root =
+        fs::canonicalize(root).map_err(|_| "Не удалось определить каталог updater".to_string())?;
+    if !source.starts_with(&canonical_root) {
+        return Err("Источник обновления вне каталога updater".into());
+    }
+    Ok(source)
+}
+
 pub fn launch_installer(download: &Path, expected_sha256: &str) -> Result<(), String> {
     if !valid_sha(expected_sha256) {
         return Err("Некорректный ожидаемый SHA-256".into());
@@ -443,12 +457,8 @@ pub fn launch_installer(download: &Path, expected_sha256: &str) -> Result<(), St
     {
         return Err("Текущий файл программы не является EXE".into());
     }
-    let source = fs::canonicalize(download)
-        .map_err(|_| "Скачанный файл обновления не найден".to_string())?;
     let root = updater_root();
-    if !source.starts_with(&root) {
-        return Err("Источник обновления вне каталога updater".into());
-    }
+    let source = installer_source_within_root(download, &root)?;
     let nonce = format!("{:016x}", rand::random::<u64>());
     let job = root.join(format!("job-{nonce}"));
     let helper_dir = job.join("helper");
@@ -853,5 +863,28 @@ mod tests {
         assert!(download_verified(&mut fake, &info, &mut |_, _| {}).is_err());
         fake.bytes = vec![b'X'; 1024];
         assert!(download_verified(&mut fake, &info, &mut |_, _| {}).is_err());
+    }
+
+    #[test]
+    fn installer_source_validation_canonicalizes_both_paths() {
+        let base = std::env::temp_dir().join(format!(
+            "radrust-installer-path-test-{:016x}",
+            rand::random::<u64>()
+        ));
+        let root = base.join("updater");
+        let nested = root.join("job");
+        fs::create_dir_all(&nested).unwrap();
+        let inside = nested.join("radrust.exe.download");
+        fs::write(&inside, b"payload").unwrap();
+        let resolved = installer_source_within_root(&inside, &root).unwrap();
+        assert!(resolved.starts_with(fs::canonicalize(&root).unwrap()));
+
+        let outside = base.join("outside.exe");
+        fs::write(&outside, b"payload").unwrap();
+        assert_eq!(
+            installer_source_within_root(&outside, &root).unwrap_err(),
+            "Источник обновления вне каталога updater"
+        );
+        let _ = fs::remove_dir_all(&base);
     }
 }
