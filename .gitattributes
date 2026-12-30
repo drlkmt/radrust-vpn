@@ -27,6 +27,7 @@
 *.jpg binary
 *.rgba binary
 *.7z binary
+*.penpot binary
 *.gz binary
 *.o binary
 *.rlib binary

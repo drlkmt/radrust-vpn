@@ -17,23 +17,6 @@ fn roster_hairline(ui: &mut Ui, width: f32, alpha: f32) {
 }
 
 impl RadRustApp {
-    fn profile_room_ip(&self) -> Option<String> {
-        if let Some(id) = self.expanded_room.as_deref() {
-            if let Some(s) = self.model.snapshots.get(id) {
-                if s.state == "connected" {
-                    if let Some(ip) = &s.assigned_ip {
-                        return Some(ip.clone());
-                    }
-                }
-            }
-        }
-        self.room_order
-            .iter()
-            .filter_map(|id| self.model.snapshots.get(id))
-            .find(|s| s.state == "connected")
-            .and_then(|s| s.assigned_ip.clone())
-    }
-
     fn profile_note(&self) -> String {
         if !self.model.can_wintun {
             if !self.model.elevated {
@@ -41,11 +24,13 @@ impl RadRustApp {
             } else {
                 "wintun.dll не найден рядом с EXE: доступны участники без IP-трафика.".to_string()
             }
-        } else if !self.use_tun() {
-            "Wintun выключен в настройках: доступны участники без IP-трафика.".to_string()
         } else {
             "Wintun включён: адаптер получит первая подключённая комната.".to_string()
         }
+    }
+
+    fn profile_note_is_warning(&self) -> bool {
+        !self.model.can_wintun
     }
 
     fn render_main(&mut self, ctx: &egui::Context) {
@@ -53,19 +38,54 @@ impl RadRustApp {
             .frame(Frame::new().fill(SURFACE).inner_margin(Margin::ZERO))
             .show(ctx, |ui| {
                 let full = ui.available_rect_before_wrap();
-                self.paint_roster_profile(ui);
-                self.paint_roster_toolbar(ui);
-                self.paint_main_error(ui);
-                self.paint_rooms_head(ui);
-                let footer_h = 32.0;
-                let body_top = ui.cursor().top();
+                let wy = |absolute_y: f32| full.top() - TITLEBAR_H + absolute_y;
+                // Main uses a fixed approved grid; scrolling never moves the
+                // warning or footer at the bottom of the window.
+                let profile_rect = Rect::from_min_max(
+                    full.min,
+                    Pos2::new(full.right(), wy(96.0)),
+                );
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(profile_rect)
+                        .layout(Layout::top_down(Align::LEFT)),
+                    |ui| self.paint_roster_profile(ui),
+                );
+                let toolbar_rect = Rect::from_min_max(
+                    Pos2::new(full.left(), wy(96.0)),
+                    Pos2::new(full.right(), wy(130.0)),
+                );
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(toolbar_rect)
+                        .layout(Layout::top_down(Align::LEFT)),
+                    |ui| self.paint_roster_toolbar(ui),
+                );
+                let rooms_head_rect = Rect::from_min_max(
+                    Pos2::new(full.left(), wy(142.0)),
+                    Pos2::new(full.right(), wy(160.0)),
+                );
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(rooms_head_rect)
+                        .layout(Layout::top_down(Align::LEFT)),
+                    |ui| self.paint_rooms_head(ui),
+                );
+                let divider = Rect::from_min_max(
+                    Pos2::new(full.left() + 14.0, wy(160.0)),
+                    Pos2::new(full.right() - 14.0, wy(160.0) + 1.0),
+                );
+                ui.painter().rect_filled(divider, CornerRadius::ZERO, HAIRLINE);
                 let body_rect = Rect::from_min_max(
-                    Pos2::new(full.left(), body_top),
-                    Pos2::new(full.right(), (full.bottom() - footer_h).max(body_top + 120.0)),
+                    Pos2::new(full.left(), wy(164.0)),
+                    Pos2::new(full.right(), wy(594.0)),
                 );
                 ui.scope_builder(
                     egui::UiBuilder::new().max_rect(body_rect).layout(Layout::top_down(Align::LEFT)),
                     |ui| {
+                        if self.model.last_error.is_some() {
+                            self.paint_main_error(ui);
+                        }
                         let rooms: Vec<(SavedNetwork, Option<Snapshot>)> = self
                             .room_order
                             .iter()
@@ -81,6 +101,7 @@ impl RadRustApp {
                         }
                         egui::ScrollArea::vertical()
                             .id_salt("roster_rooms_scroll")
+                            .max_height(ui.available_height())
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -89,8 +110,8 @@ impl RadRustApp {
                                     .show(ui, |ui| {
                                         ui.spacing_mut().item_spacing.y = 0.0;
                                         ui.set_width(ui.available_width());
-                                        for (network, snapshot) in &rooms {
-                                            self.paint_room_block(ui, network, snapshot.as_ref());
+                                        for (index, (network, snapshot)) in rooms.iter().enumerate() {
+                                            self.paint_room_block(ui, network, snapshot.as_ref(), index > 0);
                                         }
                                         roster_hairline(ui, ui.available_width(), 0.7);
                                         ui.add_space(4.0);
@@ -98,21 +119,63 @@ impl RadRustApp {
                             });
                     },
                 );
+                let warning_rect = Rect::from_min_max(
+                    Pos2::new(full.left(), wy(594.0)),
+                    Pos2::new(full.right(), wy(628.0)),
+                );
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(warning_rect)
+                        .layout(Layout::top_down(Align::LEFT)),
+                    |ui| self.paint_bottom_wintun_note(ui, warning_rect),
+                );
                 let footer_rect = Rect::from_min_max(
-                    Pos2::new(full.left(), full.bottom() - footer_h),
+                    Pos2::new(full.left(), wy(644.0)),
                     Pos2::new(full.right(), full.bottom()),
                 );
                 ui.scope_builder(
-                    egui::UiBuilder::new().max_rect(footer_rect).layout(Layout::top_down(Align::LEFT)),
+                    egui::UiBuilder::new()
+                        .max_rect(footer_rect)
+                        .layout(Layout::top_down(Align::LEFT)),
                     |ui| self.paint_roster_footer(ui),
                 );
             });
         self.render_room_menu(ctx);
     }
 
+    fn paint_bottom_wintun_note(&self, ui: &mut Ui, rect: Rect) {
+        let warning = self.profile_note_is_warning();
+        let color = if warning { WARNING } else { TEXT_MUTED };
+        let icon_rect = Rect::from_min_size(
+            Pos2::new(rect.left() + 14.0, rect.top()),
+            Vec2::splat(WARNING_INFO_SIZE),
+        );
+        paint_roster_icon(
+            ui.painter(),
+            icon_rect.center(),
+            WARNING_INFO_SIZE,
+            RosterIcon::Info,
+            color,
+        );
+        let text_rect = Rect::from_min_max(
+            Pos2::new(rect.left() + 36.0, rect.top()),
+            Pos2::new(rect.right() - 12.0, rect.bottom()),
+        );
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(text_rect)
+                .layout(Layout::top_down(Align::LEFT)),
+            |ui| {
+                ui.add(
+                    egui::Label::new(label_regular(self.profile_note(), 10.5, color)).wrap(),
+                );
+            },
+        );
+    }
+
     fn paint_roster_profile(&mut self, ui: &mut Ui) {
         Frame::new()
-            .inner_margin(Margin { left: 14, right: 14, top: 12, bottom: 8 })
+            .inner_margin(Margin { left: 14, right: 14, top: 12, bottom: 0 })
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let width = ui.available_width();
@@ -138,7 +201,7 @@ impl RadRustApp {
                     state_label.to_string()
                 };
 
-                let power_rect = Rect::from_center_size(Pos2::new(rect.right() - 15.0, cy), Vec2::splat(30.0));
+                let power_rect = Rect::from_center_size(Pos2::new(rect.right() - 12.0, cy), Vec2::splat(30.0));
                 let power_enabled = total > 0;
                 let power_resp = ui.interact(power_rect, Id::new("roster_profile_power"), if power_enabled { Sense::click() } else { Sense::hover() });
                 let power_hovered = power_enabled && power_resp.hovered();
@@ -149,7 +212,7 @@ impl RadRustApp {
                 paint_roster_icon(
                     &painter,
                     power_rect.center(),
-                    15.0,
+                    PROFILE_POWER_SIZE,
                     RosterIcon::Power,
                     if !power_enabled { TEXT_MUTED } else if power_hovered { TEXT_PRIMARY } else { TEXT_SECONDARY },
                 );
@@ -163,21 +226,9 @@ impl RadRustApp {
                 let power_resp = if power_enabled { power_resp.on_hover_cursor(CursorIcon::PointingHand) } else { power_resp };
                 let power_clicked = roster_clicked(ui, &power_resp.on_hover_text(power_tip));
 
-                let ip_text = self.profile_room_ip().unwrap_or_else(|| "IP не назначен".to_string());
-                let ip_font = mono_font(10.5);
-                let ip_w = ui.fonts(|f| f.layout_no_wrap(ip_text.clone(), ip_font.clone(), TEXT_PRIMARY).size().x);
-                let ip_right = power_rect.left() - 8.0;
-                painter.text(
-                    Pos2::new(ip_right, cy),
-                    Align2::RIGHT_CENTER,
-                    ip_text.clone(),
-                    ip_font,
-                    if ip_text == "IP не назначен" { TEXT_MUTED } else { TEXT_SECONDARY },
-                );
-
                 let status_font = regular_font(10.5);
                 let status_w = ui.fonts(|f| f.layout_no_wrap(status_text.clone(), status_font.clone(), TEXT_PRIMARY).size().x);
-                let status_right = (ip_right - ip_w - 10.0).max(rect.left() + 70.0);
+                let status_right = (power_rect.center().x - PROFILE_POWER_SIZE * 0.5 - 8.0).max(rect.left() + 70.0);
                 painter.text(
                     Pos2::new(status_right, cy),
                     Align2::RIGHT_CENTER,
@@ -192,8 +243,8 @@ impl RadRustApp {
                     painter.circle_stroke(dot_center, 2.7, Stroke::new(1.0_f32, TEXT_MUTED));
                 }
 
-                let name_left = avatar_center.x + 14.0 + 8.0;
-                let name_max = (dot_center.x - 6.0 - 6.0 - name_left).max(40.0);
+                let name_left = avatar_center.x + 14.0 + 10.0;
+                let name_max = (dot_center.x - 12.0 - name_left).max(40.0);
                 let name_font = semibold_font(13.5);
                 let shown_name = roster_fit_text(ui, &name, name_font.clone(), name_max);
                 painter.text(Pos2::new(name_left, cy), Align2::LEFT_CENTER, shown_name, name_font, TEXT_PRIMARY);
@@ -208,45 +259,24 @@ impl RadRustApp {
                         if self.expanded_room.is_none() {
                             self.expanded_room = self.room_order.first().cloned();
                         }
-                        self.backend.send(BackendCmd::ConnectAll { use_tun: self.use_tun() });
+                        self.backend.send(BackendCmd::ConnectAll {
+                            use_tun: self.model.can_wintun,
+                        });
                     }
                 }
-
-                let note = self.profile_note();
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(13.0), Sense::hover());
-                    paint_roster_icon(ui.painter(), icon_rect.center(), 13.0, RosterIcon::Info, TEXT_MUTED);
-                    ui.add(egui::Label::new(label_regular(note, 10.5, TEXT_MUTED)).wrap());
-                });
             });
     }
 
     fn paint_roster_toolbar(&mut self, ui: &mut Ui) {
         Frame::new()
-            .inner_margin(Margin { left: 14, right: 14, top: 2, bottom: 6 })
+            .inner_margin(Margin { left: 14, right: 14, top: 0, bottom: 0 })
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
+                    ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
                     let add = roster_tool_button(ui, RosterIcon::Plus, "Добавить сеть", true, true);
                     if roster_clicked(ui, &add) {
                         self.open_add();
-                    }
-                    let target = topology_target_room(&self.model, &self.room_order, self.expanded_room.as_deref());
-                    let topo_enabled = target.is_some();
-                    let topo = roster_tool_button(ui, RosterIcon::Network, "Топология", false, topo_enabled);
-                    let topo = if let Some(id) = &target {
-                        let room_name = self.model.store.networks.iter().find(|n| &n.id == id).map(|n| n.name.clone()).unwrap_or_default();
-                        topo.on_hover_text(format!("Топология комнаты «{room_name}»"))
-                    } else {
-                        topo.on_hover_text("Сначала добавьте комнату")
-                    };
-                    if topo_enabled && roster_clicked(ui, &topo) {
-                        if let Some(id) = target {
-                            self.open_topology(ui.ctx(), id);
-                        }
                     }
                     let settings = roster_tool_button(ui, RosterIcon::Sliders, "Настройки", false, true);
                     if roster_clicked(ui, &settings) {
@@ -285,10 +315,10 @@ impl RadRustApp {
             .inner_margin(Margin { left: 14, right: 14, top: 0, bottom: 0 })
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), Sense::hover());
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 18.0), Sense::hover());
                 let painter = ui.painter().clone();
                 painter.text(
-                    Pos2::new(rect.left(), rect.center().y + 2.0),
+                    Pos2::new(rect.left(), rect.center().y),
                     Align2::LEFT_CENTER,
                     "КОМНАТЫ",
                     mono_medium_font(9.5),
@@ -302,7 +332,7 @@ impl RadRustApp {
                     format!("{connected} из {total} в сети")
                 };
                 painter.text(
-                    Pos2::new(rect.right(), rect.center().y + 2.0),
+                    Pos2::new(rect.right(), rect.center().y),
                     Align2::RIGHT_CENTER,
                     count,
                     regular_font(10.0),
@@ -312,11 +342,22 @@ impl RadRustApp {
     }
 
     fn paint_welcome_empty(&mut self, ui: &mut Ui) {
-        ui.add_space(34.0);
+        ui.add_space(54.0);
         ui.vertical_centered(|ui| {
-            let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(52.0), Sense::hover());
-            paint_roster_icon(ui.painter(), icon_rect.center(), 42.0, RosterIcon::Network, TEXT_MUTED);
-            ui.add_space(6.0);
+            let (tile_rect, _) = ui.allocate_exact_size(Vec2::splat(76.0), Sense::hover());
+            ui.painter().rect_filled(
+                tile_rect,
+                CornerRadius::same(RADIUS_LARGE),
+                SURFACE_INPUT,
+            );
+            ui.painter().rect_stroke(
+                tile_rect,
+                CornerRadius::same(RADIUS_LARGE),
+                Stroke::new(1.0_f32, HAIRLINE),
+                StrokeKind::Inside,
+            );
+            paint_roster_icon(ui.painter(), tile_rect.center(), 32.0, RosterIcon::Network, TEXT_MUTED);
+            ui.add_space(14.0);
             ui.label(label_medium("Пока нет комнат", 13.5, TEXT_PRIMARY));
             ui.add_space(4.0);
             ui.add(egui::Label::new(label_regular(
@@ -333,22 +374,26 @@ impl RadRustApp {
     }
 
     fn paint_roster_footer(&mut self, ui: &mut Ui) {
+        ui.spacing_mut().item_spacing.y = 0.0;
         let width = ui.available_width();
         let (line, _) = ui.allocate_exact_size(Vec2::new(width, 1.0), Sense::hover());
-        let margin_line = Rect::from_min_max(Pos2::new(line.left() + 14.0, line.top()), Pos2::new(line.right() - 14.0, line.bottom()));
+        let margin_line = Rect::from_min_max(Pos2::new(line.left() + 12.0, line.top()), Pos2::new(line.right() - 12.0, line.bottom()));
         ui.painter().rect_filled(margin_line, CornerRadius::ZERO, with_alpha(HAIRLINE, 0.65));
         let remaining = ui.available_height();
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, remaining.max(30.0)), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, remaining.max(12.0)), Sense::hover());
         let painter = ui.painter().clone();
+        // Leave a few pixels below the descending glyphs so the 9.5 px footer
+        // is never clipped by the bottom edge of the 660 px window.
+        let footer_y = rect.top() + 5.0;
         painter.text(
-            Pos2::new(rect.left() + 14.0, rect.center().y + 1.0),
+            Pos2::new(rect.left() + 12.0, footer_y),
             Align2::LEFT_CENTER,
             format!("RadRust VPN {}", env!("CARGO_PKG_VERSION")),
             mono_font(9.5),
             TEXT_MUTED,
         );
         painter.text(
-            Pos2::new(rect.right() - 14.0, rect.center().y + 1.0),
+            Pos2::new(rect.right() - 12.0, footer_y),
             Align2::RIGHT_CENTER,
             "ЛКМ по IP — копировать · ПКМ — действия",
             regular_font(9.5),
@@ -356,13 +401,21 @@ impl RadRustApp {
         );
     }
 
-    fn paint_room_block(&mut self, ui: &mut Ui, network: &SavedNetwork, snapshot: Option<&Snapshot>) {
+    fn paint_room_block(
+        &mut self,
+        ui: &mut Ui,
+        network: &SavedNetwork,
+        snapshot: Option<&Snapshot>,
+        show_top_rule: bool,
+    ) {
         let width = ui.available_width();
-        roster_hairline(ui, width, 0.7);
+        if show_top_rule {
+            roster_hairline(ui, width, 0.7);
+        }
         let (row_rect, _) = ui.allocate_exact_size(Vec2::new(width, 40.0), Sense::hover());
         let cy = row_rect.center().y;
-        let more_rect = Rect::from_center_size(Pos2::new(row_rect.right() - 2.0 - 14.0, cy), Vec2::splat(28.0));
-        let conn_rect = Rect::from_center_size(Pos2::new(more_rect.left() - 2.0 - 15.0, cy), Vec2::splat(30.0));
+        let more_rect = Rect::from_center_size(Pos2::new(row_rect.right() - 17.0, cy), Vec2::splat(30.0));
+        let conn_rect = Rect::from_center_size(Pos2::new(more_rect.center().x - 35.0, cy), Vec2::splat(30.0));
         let header_rect = Rect::from_min_max(row_rect.min, Pos2::new(conn_rect.left() - 2.0, row_rect.bottom()));
         let expanded = self.expanded_room.as_deref() == Some(network.id.as_str());
         let state = snapshot.map(|s| s.state.as_str()).unwrap_or("offline");
@@ -380,7 +433,7 @@ impl RadRustApp {
         roster_focus_ring(ui, header_rect, &header_resp);
         let painter = ui.painter().clone();
 
-        paint_room_chevron(&painter, Pos2::new(header_rect.left() + 9.0, cy), expanded, if expanded { TEXT_SECONDARY } else { TEXT_MUTED });
+        paint_room_chevron(&painter, Pos2::new(header_rect.left() + 11.0, cy), expanded, if expanded { TEXT_SECONDARY } else { TEXT_MUTED });
 
         let name_left = header_rect.left() + 20.0;
         let addr_font = mono_font(10.5);
@@ -448,7 +501,7 @@ impl RadRustApp {
             painter.rect_filled(conn_rect, CornerRadius::same(RADIUS_SMALL), SURFACE_HOVER);
         }
         roster_focus_ring(ui, conn_rect, &conn_resp);
-        paint_roster_icon(&painter, conn_rect.center(), 15.0, RosterIcon::Power, if conn_hover { TEXT_PRIMARY } else { TEXT_SECONDARY });
+        paint_roster_icon(&painter, conn_rect.center(), ROOM_ICON_SIZE, RosterIcon::Power, if conn_hover { TEXT_PRIMARY } else { TEXT_SECONDARY });
         let active = self.room_active(&network.id);
         let conn_tip = if active { "Отключить комнату" } else { "Подключить комнату" };
         let conn_resp = conn_resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(conn_tip);
@@ -457,7 +510,10 @@ impl RadRustApp {
                 self.backend.send(BackendCmd::DisconnectRoom { id: network.id.clone() });
             } else {
                 self.expanded_room = Some(network.id.clone());
-                self.backend.send(BackendCmd::ConnectRoom { id: network.id.clone(), use_tun: self.use_tun() });
+                self.backend.send(BackendCmd::ConnectRoom {
+                    id: network.id.clone(),
+                    use_tun: self.model.can_wintun,
+                });
             }
         }
 
@@ -467,7 +523,7 @@ impl RadRustApp {
             painter.rect_filled(more_rect, CornerRadius::same(RADIUS_SMALL), SURFACE_HOVER);
         }
         roster_focus_ring(ui, more_rect, &more_resp);
-        paint_roster_icon(&painter, more_rect.center(), 15.0, RosterIcon::More, if more_hover { TEXT_PRIMARY } else { TEXT_SECONDARY });
+        paint_roster_icon(&painter, more_rect.center(), ROOM_ICON_SIZE, RosterIcon::More, if more_hover { TEXT_PRIMARY } else { TEXT_SECONDARY });
         let more_resp = more_resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Действия комнаты");
         if roster_clicked(ui, &more_resp) || more_resp.secondary_clicked() {
             self.room_menu = if self.room_menu.as_deref() == Some(network.id.as_str()) { None } else { Some(network.id.clone()) };
@@ -500,7 +556,7 @@ impl RadRustApp {
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 40.0), Sense::hover());
                 let painter = ui.painter().clone();
                 painter.text(
-                    Pos2::new(rect.left() + 39.0, rect.center().y),
+                    Pos2::new(rect.left() + 50.0, rect.center().y),
                     Align2::LEFT_CENTER,
                     "Пока только вы. Сообщите участникам адрес комнаты.",
                     regular_font(11.5),
@@ -518,7 +574,7 @@ impl RadRustApp {
             let painter = ui.painter().clone();
             painter.circle_stroke(Pos2::new(rect.left() + 14.0, rect.center().y), 3.0, Stroke::new(1.2_f32, WARNING));
             painter.text(
-                Pos2::new(rect.left() + 28.0, rect.center().y),
+                Pos2::new(rect.left() + 50.0, rect.center().y),
                 Align2::LEFT_CENTER,
                 text,
                 regular_font(11.5),
@@ -545,14 +601,14 @@ impl RadRustApp {
             let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 48.0), Sense::hover());
             let painter = ui.painter().clone();
             painter.text(
-                Pos2::new(rect.left() + 39.0, rect.center().y - 8.0),
+                Pos2::new(rect.left() + 50.0, rect.center().y - 8.0),
                 Align2::LEFT_CENTER,
                 "Комната не подключена",
                 medium_font(12.0),
                 TEXT_SECONDARY,
             );
             painter.text(
-                Pos2::new(rect.left() + 39.0, rect.center().y + 8.0),
+                Pos2::new(rect.left() + 50.0, rect.center().y + 8.0),
                 Align2::LEFT_CENTER,
                 "Нажмите кнопку подключения в шапке, чтобы увидеть участников.",
                 regular_font(11.0),
@@ -563,21 +619,29 @@ impl RadRustApp {
 
     fn paint_self_row(&mut self, ui: &mut Ui, network: &SavedNetwork, snapshot: &Snapshot, ip: &str) {
         let width = ui.available_width();
-        roster_hairline_at_inset(ui, width, 0.42);
         let (row_rect, _) = ui.allocate_exact_size(Vec2::new(width, 44.0), Sense::hover());
         let cy = row_rect.center().y;
         let hovered = ui.rect_contains_pointer(row_rect);
         let painter = ui.painter().clone();
+        painter.rect_filled(
+            Rect::from_min_size(row_rect.min, Vec2::new(row_rect.width(), 1.0)),
+            CornerRadius::ZERO,
+            with_alpha(HAIRLINE, 0.42),
+        );
         if hovered {
             painter.rect_filled(row_rect, CornerRadius::ZERO, lerp_color(SURFACE, SURFACE_HOVER, 0.48));
         }
-        let avatar_center = Pos2::new(row_rect.left() + 3.0 + 14.0, cy);
+        let cols = participant_columns(row_rect.left(), row_rect.right());
+        debug_assert!((cols.ip_left - (cols.chip_left + 6.0)).abs() < 0.01);
+        debug_assert!((cols.copy_center_x - (cols.chip_right - 12.0)).abs() < 0.01);
+        debug_assert!(cols.ip_width > 0.0);
+        let avatar_center = Pos2::new(cols.avatar_center_x, cy);
         paint_roster_avatar(&painter, avatar_center, 28.0, &initial_letters(&snapshot.display_name), true);
-        let info_left = avatar_center.x + 14.0 + 8.0;
-        let ip_font = mono_font(10.5);
-        let ip_w = ui.fonts(|f| f.layout_no_wrap(ip.to_string(), ip_font.clone(), TEXT_PRIMARY).size().x);
-        let chip_w = ip_w + 28.0;
-        let chip_rect = Rect::from_min_size(Pos2::new(row_rect.right() - 2.0 - chip_w, cy - 14.0), Vec2::new(chip_w, 28.0));
+        let info_left = cols.info_left;
+        let chip_rect = Rect::from_min_size(
+            Pos2::new(cols.chip_left, cy - 14.0),
+            Vec2::new(cols.chip_right - cols.chip_left, 28.0),
+        );
         let info_rect = Rect::from_min_max(Pos2::new(row_rect.left(), row_rect.top()), Pos2::new(chip_rect.left() - 6.0, row_rect.bottom()));
         let resp = ui.interact(info_rect, Id::new(("roster_self_row", &network.id, ip)), Sense::click());
         roster_focus_ring(ui, info_rect, &resp);
@@ -585,16 +649,18 @@ impl RadRustApp {
         let copy_strength = self.copy_strength(&network.id, ip);
 
         let name_font = medium_font(12.5);
-        let name_max = (info_rect.right() - info_left - 42.0 - 12.0).max(40.0);
+        let name_max = (info_rect.right() - info_left - 42.0 - 10.0).max(40.0);
         let shown_name = roster_fit_text(ui, &snapshot.display_name, name_font.clone(), name_max);
         let name_w = ui.fonts(|f| f.layout_no_wrap(shown_name.clone(), name_font.clone(), TEXT_PRIMARY).size().x);
         let line1_y = cy - 9.0;
         let line2_y = cy + 9.0;
         painter.text(Pos2::new(info_left, line1_y), Align2::LEFT_CENTER, &shown_name, name_font, TEXT_PRIMARY);
-        let tag_x = (info_left + name_w + 6.0).min(info_rect.right() - 42.0);
+        let tag_x = info_left + name_w + 10.0;
         let tag_rect = Rect::from_min_size(Pos2::new(tag_x, line1_y - 8.5), Vec2::new(42.0, 17.0));
-        painter.rect_filled(tag_rect, CornerRadius::same(RADIUS_TAG), with_alpha(ACCENT, 0.26));
-        painter.text(tag_rect.center(), Align2::CENTER_CENTER, "это вы", mono_medium_font(9.5), ACCENT_TEXT);
+        if tag_rect.right() <= info_rect.right() {
+            painter.rect_filled(tag_rect, CornerRadius::same(RADIUS_TAG), with_alpha(ACCENT, 0.26));
+            painter.text(tag_rect.center(), Align2::CENTER_CENTER, "это вы", mono_medium_font(9.5), ACCENT_TEXT);
+        }
         painter.text(Pos2::new(info_left, line2_y), Align2::LEFT_CENTER, "RTT не измеряется", mono_font(10.0), TEXT_MUTED);
 
         let chip_clicked = self.paint_ip_chip(ui, &network.id, chip_rect, ip, copy_strength);
@@ -635,7 +701,7 @@ impl RadRustApp {
         if let Some(strength) = copy_strength {
             paint_check_mark(&painter, icon_center, 12.0, with_alpha(SUCCESS, strength));
         } else {
-            paint_roster_icon(&painter, icon_center, 12.0, RosterIcon::Copy, if hovered { ACCENT_TEXT } else { TEXT_MUTED });
+            paint_roster_icon(&painter, icon_center, PARTICIPANT_COPY_SIZE, RosterIcon::Copy, if hovered { ACCENT_TEXT } else { TEXT_MUTED });
         }
         let chip_resp = chip_resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(if copy_strength.is_some() { "IP скопирован в буфер обмена" } else { "Скопировать IP" });
         roster_clicked(ui, &chip_resp)
@@ -643,23 +709,31 @@ impl RadRustApp {
 
     fn paint_peer_block(&mut self, ui: &mut Ui, network: &SavedNetwork, peer: &PeerView) {
         let width = ui.available_width();
-        roster_hairline_at_inset(ui, width, 0.42);
         let (row_rect, _) = ui.allocate_exact_size(Vec2::new(width, 44.0), Sense::hover());
         let cy = row_rect.center().y;
         let display = peer_display(peer);
-        let more_rect = Rect::from_center_size(Pos2::new(row_rect.right() - 2.0 - 14.0, cy), Vec2::splat(28.0));
-        let ip_font = mono_font(10.5);
-        let ip_w = ui.fonts(|f| f.layout_no_wrap(peer.ip.clone(), ip_font, TEXT_PRIMARY).size().x);
-        let chip_w = ip_w + 28.0;
-        let chip_rect = Rect::from_min_size(Pos2::new(more_rect.left() - 2.0 - chip_w, cy - 14.0), Vec2::new(chip_w, 28.0));
-        let info_left = row_rect.left() + 3.0 + 28.0 + 8.0;
+        let cols = participant_columns(row_rect.left(), row_rect.right());
+        debug_assert!((cols.ip_left - (cols.chip_left + 6.0)).abs() < 0.01);
+        debug_assert!((cols.copy_center_x - (cols.chip_right - 12.0)).abs() < 0.01);
+        debug_assert!(cols.ip_width > 0.0);
+        let more_rect = Rect::from_center_size(Pos2::new(cols.more_center_x, cy), Vec2::splat(28.0));
+        let chip_rect = Rect::from_min_size(
+            Pos2::new(cols.chip_left, cy - 14.0),
+            Vec2::new(cols.chip_right - cols.chip_left, 28.0),
+        );
+        let info_left = cols.info_left;
         let info_rect = Rect::from_min_max(Pos2::new(row_rect.left(), row_rect.top()), Pos2::new(chip_rect.left() - 6.0, row_rect.bottom()));
         let hovered = ui.rect_contains_pointer(row_rect);
         let painter = ui.painter().clone();
+        painter.rect_filled(
+            Rect::from_min_size(row_rect.min, Vec2::new(row_rect.width(), 1.0)),
+            CornerRadius::ZERO,
+            with_alpha(HAIRLINE, 0.42),
+        );
         if hovered {
             painter.rect_filled(row_rect, CornerRadius::ZERO, lerp_color(SURFACE, SURFACE_HOVER, 0.48));
         }
-        let avatar_center = Pos2::new(row_rect.left() + 3.0 + 14.0, cy);
+        let avatar_center = Pos2::new(cols.avatar_center_x, cy);
         paint_roster_avatar(&painter, avatar_center, 28.0, &initial_letters(&peer.name), false);
 
         let info_resp = ui.interact(info_rect, Id::new(("roster_peer_info", &network.id, &peer.ip)), Sense::click());
@@ -673,7 +747,7 @@ impl RadRustApp {
         let shown_name = roster_fit_text(ui, &peer.name, name_font.clone(), name_max.min(name_w.max(40.0)));
         let shown_w = ui.fonts(|f| f.layout_no_wrap(shown_name.clone(), name_font.clone(), TEXT_PRIMARY).size().x);
         painter.text(Pos2::new(info_left, line1_y), Align2::LEFT_CENTER, shown_name, name_font, TEXT_PRIMARY);
-        let mut x = info_left + shown_w + 6.0;
+        let mut x = info_left + shown_w + 10.0;
         let tag_text = display.route.tag_label();
         let tag_w = ui.fonts(|f| f.layout_no_wrap(tag_text.to_string(), mono_medium_font(9.5), TEXT_PRIMARY).size().x) + 10.0;
         if x + tag_w <= info_rect.right() {
@@ -699,34 +773,17 @@ impl RadRustApp {
 
         let metrics = display.metrics_line(false);
         let metrics_font = mono_font(10.0);
-        let shown_metrics = roster_fit_text(ui, &metrics, metrics_font.clone(), info_rect.width());
+        // The second line spans under the IP column (as in the Penpot frame);
+        // its y-centre is 9 px below the IP line, so glyphs do not collide.
+        let metrics_max = (cols.copy_center_x - PARTICIPANT_COPY_SIZE * 0.5 - 6.0 - info_left).max(80.0);
+        let shown_metrics = roster_fit_text(ui, &metrics, metrics_font.clone(), metrics_max);
         painter.text(Pos2::new(info_left, line2_y), Align2::LEFT_CENTER, &shown_metrics, metrics_font, TEXT_MUTED);
         let metrics_rect = Rect::from_min_max(Pos2::new(info_left, cy + 1.0), Pos2::new(info_rect.right(), row_rect.bottom()));
         let metrics_resp = ui.interact(metrics_rect, Id::new(("roster_metrics", &network.id, &peer.ip)), Sense::hover());
         let _ = metrics_resp.on_hover_text(&metrics);
 
         let copy_strength = self.copy_strength(&network.id, &peer.ip);
-        let chip_rect_copy = chip_rect;
-        let ip_font = mono_font(10.5);
-        let chip_resp = ui.interact(chip_rect_copy, Id::new(("roster_peer_ip", &network.id, &peer.ip)), Sense::click());
-        let chip_hovered = chip_resp.hovered();
-        if chip_hovered {
-            let p = ui.painter_at(chip_rect_copy);
-            p.rect_filled(chip_rect_copy, CornerRadius::same(RADIUS_SMALL), SURFACE_HOVER);
-            p.rect_stroke(chip_rect_copy, CornerRadius::same(RADIUS_SMALL), Stroke::new(1.0_f32, HAIRLINE), StrokeKind::Inside);
-        }
-        roster_focus_ring(ui, chip_rect_copy, &chip_resp);
-        let strength = copy_strength.unwrap_or(0.0);
-        let ip_color = lerp_color(if chip_hovered { TEXT_PRIMARY } else { TEXT_SECONDARY }, SUCCESS, strength);
-        let chip_painter = ui.painter_at(chip_rect_copy);
-        chip_painter.text(Pos2::new(chip_rect_copy.left() + 6.0, cy), Align2::LEFT_CENTER, &peer.ip, ip_font, ip_color);
-        let icon_center = Pos2::new(chip_rect_copy.right() - 12.0, cy);
-        if let Some(strength) = copy_strength {
-            paint_check_mark(&chip_painter, icon_center, 12.0, with_alpha(SUCCESS, strength));
-        } else {
-            paint_roster_icon(&chip_painter, icon_center, 12.0, RosterIcon::Copy, if chip_hovered { ACCENT_TEXT } else { TEXT_MUTED });
-        }
-        let chip_resp = chip_resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(if copy_strength.is_some() { "IP скопирован в буфер обмена" } else { "Скопировать IP" });
+        let chip_clicked = self.paint_ip_chip(ui, &network.id, chip_rect, &peer.ip, copy_strength);
 
         let more_resp = ui.interact(more_rect, Id::new(("roster_peer_more", &network.id, &peer.ip)), Sense::click());
         let panel_open = self.peer_panel.as_ref().is_some_and(|p| p.room_id == network.id && p.peer_ip == peer.ip);
@@ -736,13 +793,12 @@ impl RadRustApp {
             p.rect_filled(more_rect, CornerRadius::same(RADIUS_SMALL), SURFACE_HOVER);
         }
         roster_focus_ring(ui, more_rect, &more_resp);
-        paint_roster_icon(ui.painter(), more_rect.center(), 15.0, RosterIcon::More, if more_hovered { TEXT_PRIMARY } else { TEXT_SECONDARY });
+        paint_roster_icon(ui.painter(), more_rect.center(), PARTICIPANT_MORE_SIZE, RosterIcon::More, if more_hovered { TEXT_PRIMARY } else { TEXT_SECONDARY });
         let more_resp = more_resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Действия участника");
 
         let info_resp = info_resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("ЛКМ — скопировать IP\nПКМ — действия");
         let row_clicked = roster_clicked(ui, &info_resp);
         let row_secondary = info_resp.secondary_clicked();
-        let chip_clicked = roster_clicked(ui, &chip_resp);
         let more_clicked = roster_clicked(ui, &more_resp) || more_resp.secondary_clicked();
         if row_clicked || chip_clicked {
             self.copy_peer_ip(ui.ctx(), &network.id, &peer.ip);
@@ -885,7 +941,10 @@ impl RadRustApp {
                 RoomMenuAction::Info => self.screen = Screen::RoomInfo(id.clone()),
                 RoomMenuAction::Connect => {
                     self.expanded_room = Some(id.clone());
-                    self.backend.send(BackendCmd::ConnectRoom { id: id.clone(), use_tun: self.use_tun() });
+                    self.backend.send(BackendCmd::ConnectRoom {
+                        id: id.clone(),
+                        use_tun: self.model.can_wintun,
+                    });
                 }
                 RoomMenuAction::Disconnect => {
                     self.backend.send(BackendCmd::DisconnectRoom { id });
@@ -986,40 +1045,56 @@ impl RadRustApp {
                             11.0,
                             TEXT_SECONDARY,
                         )).wrap());
-                    } else if diagnostic.received > 0 {
-                        let count_label = if diagnostic.kind == DiagnosticKind::Ping { "Ответов" } else { "Доставлено" };
-                        let mut summary = format!(
-                            "{count_label} {}/{} · потери {}%",
-                            diagnostic.received,
-                            diagnostic.planned,
-                            diagnostic.loss_percent.unwrap_or(0)
-                        );
-                        if let (Some(min), Some(avg), Some(max)) = (diagnostic.min_ms, diagnostic.avg_ms, diagnostic.max_ms) {
-                            summary.push_str(&format!(" · RTT мин {} / средн {} / макс {} мс", rtt_text(min), rtt_text(avg), rtt_text(max)));
-                        }
-                        if let Some(route) = diagnostic.route {
-                            summary.push_str(match route {
-                                DiagnosticRoute::Direct => " · P2P",
-                                DiagnosticRoute::Relay => " · relay",
-                                DiagnosticRoute::Mixed => " · P2P + relay",
+                    } else {
+                        let rows = diagnostic_metric_rows(diagnostic.kind, diagnostic);
+                        for row in rows {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                ui.allocate_ui_with_layout(
+                                    Vec2::new(76.0, 16.0),
+                                    Layout::left_to_right(Align::Center),
+                                    |ui| {
+                                        ui.label(label_regular(row.label, 11.0, TEXT_MUTED));
+                                    },
+                                );
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(row.value)
+                                            .font(mono_medium_font(10.5))
+                                            .color(diagnostic_tone_color(row.tone)),
+                                    )
+                                    .wrap(),
+                                );
                             });
                         }
-                        ui.add(egui::Label::new(RichText::new(summary).font(semibold_font(11.5)).color(if diagnostic.phase == DiagnosticPhase::Passed { SUCCESS } else { TEXT_PRIMARY })).wrap());
                         if diagnostic.phase == DiagnosticPhase::Partial {
                             ui.add(egui::Label::new(label_regular("Часть проверочных пакетов не вернулась за отведённое время.", 10.8, WARNING)).wrap());
-                        } else if diagnostic.phase == DiagnosticPhase::Cancelled {
-                            ui.add(egui::Label::new(label_regular("Проверка прервана до завершения.", 10.8, TEXT_MUTED)).wrap());
                         }
-                    } else {
-                        let hint = if diagnostic.phase == DiagnosticPhase::Cancelled {
-                            "Проверка прервана: участник или сессия стали недоступны."
-                        } else {
+                        if diagnostic.phase == DiagnosticPhase::Cancelled {
+                            let note = if diagnostic.received > 0 {
+                                "Проверка прервана до завершения."
+                            } else {
+                                "Проверка прервана: участник или сессия стали недоступны."
+                            };
+                            ui.add(egui::Label::new(label_regular(note, 10.8, TEXT_MUTED)).wrap());
+                        } else if diagnostic.received == 0 {
                             match diagnostic.kind {
-                                DiagnosticKind::Ping => "Ответа не получено за отведённое время. Возможны потери пакетов или недоступность участника.",
-                                DiagnosticKind::Forwarding => "Эхо не вернулось. Возможно, у участника старая версия клиента или путь RadRust не пропускает пакеты.",
+                                DiagnosticKind::Ping => {
+                                    ui.add(egui::Label::new(label_regular(
+                                        "Ответа не получено за отведённое время. Возможны потери пакетов или недоступность участника.",
+                                        11.0,
+                                        TEXT_SECONDARY,
+                                    )).wrap());
+                                }
+                                DiagnosticKind::Forwarding => {
+                                    ui.add(egui::Label::new(label_regular(
+                                        "Эхо не вернулось. Возможно, у участника старая версия клиента или путь RadRust не пропускает пакеты.",
+                                        11.0,
+                                        TEXT_SECONDARY,
+                                    )).wrap());
+                                }
                             }
-                        };
-                        ui.add(egui::Label::new(label_regular(hint, 11.0, TEXT_SECONDARY)).wrap());
+                        }
                     }
                     if !running {
                         let note = match diagnostic.kind {
@@ -1034,11 +1109,6 @@ impl RadRustApp {
         }
         ui.add_space(4.0);
     }
-}
-
-fn roster_hairline_at_inset(ui: &mut Ui, width: f32, alpha: f32) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 1.0), Sense::hover());
-    ui.painter().rect_filled(rect, CornerRadius::ZERO, with_alpha(HAIRLINE, alpha));
 }
 
 enum RoomMenuAction {

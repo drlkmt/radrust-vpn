@@ -1,0 +1,926 @@
+{
+  "schemaVersion": 1,
+  "designVersion": "0.8.0",
+  "generatedAt": "2026-12-29T21:28:53.487Z",
+  "penpotVersion": "2.20.1",
+  "tokenSet": "RadRust 0.8.0",
+  "tokens": [
+    {
+      "name": "color.ACCENT",
+      "type": "color",
+      "value": "#6F61A8",
+      "description": ""
+    },
+    {
+      "name": "color.ACCENT_HOVER",
+      "type": "color",
+      "value": "#7567B0",
+      "description": ""
+    },
+    {
+      "name": "color.ACCENT_PRESSED",
+      "type": "color",
+      "value": "#645697",
+      "description": ""
+    },
+    {
+      "name": "color.ACCENT_TEXT",
+      "type": "color",
+      "value": "#AA9DE0",
+      "description": ""
+    },
+    {
+      "name": "color.AVATAR_BG",
+      "type": "color",
+      "value": "#292A35",
+      "description": ""
+    },
+    {
+      "name": "color.BORDER_CONTROL",
+      "type": "color",
+      "value": "#494859",
+      "description": ""
+    },
+    {
+      "name": "color.CANVAS",
+      "type": "color",
+      "value": "#101116",
+      "description": ""
+    },
+    {
+      "name": "color.DANGER",
+      "type": "color",
+      "value": "#EC8A93",
+      "description": ""
+    },
+    {
+      "name": "color.DANGER_FILL",
+      "type": "color",
+      "value": "#9B4D58",
+      "description": ""
+    },
+    {
+      "name": "color.DANGER_FILL_HOVER",
+      "type": "color",
+      "value": "#AD5662",
+      "description": ""
+    },
+    {
+      "name": "color.HAIRLINE",
+      "type": "color",
+      "value": "#2B2C37",
+      "description": ""
+    },
+    {
+      "name": "color.SUCCESS",
+      "type": "color",
+      "value": "#2EE6A6",
+      "description": ""
+    },
+    {
+      "name": "color.SURFACE",
+      "type": "color",
+      "value": "#17181E",
+      "description": ""
+    },
+    {
+      "name": "color.SURFACE_HOVER",
+      "type": "color",
+      "value": "#23242E",
+      "description": ""
+    },
+    {
+      "name": "color.SURFACE_INPUT",
+      "type": "color",
+      "value": "#13141A",
+      "description": ""
+    },
+    {
+      "name": "color.SURFACE_RAISED",
+      "type": "color",
+      "value": "#1D1E26",
+      "description": ""
+    },
+    {
+      "name": "color.TEXT_MUTED",
+      "type": "color",
+      "value": "#918EA0",
+      "description": ""
+    },
+    {
+      "name": "color.TEXT_PRIMARY",
+      "type": "color",
+      "value": "#ECEBF1",
+      "description": ""
+    },
+    {
+      "name": "color.TEXT_SECONDARY",
+      "type": "color",
+      "value": "#B6B3C2",
+      "description": ""
+    },
+    {
+      "name": "color.TOPO_RELAY",
+      "type": "color",
+      "value": "#7C9CC4",
+      "description": ""
+    },
+    {
+      "name": "color.TOPO_UNKNOWN",
+      "type": "color",
+      "value": "#7C798B",
+      "description": ""
+    },
+    {
+      "name": "color.WARNING",
+      "type": "color",
+      "value": "#D9B474",
+      "description": ""
+    },
+    {
+      "name": "radius.large",
+      "type": "borderRadius",
+      "value": "12",
+      "description": ""
+    },
+    {
+      "name": "radius.medium",
+      "type": "borderRadius",
+      "value": "10",
+      "description": ""
+    },
+    {
+      "name": "radius.small",
+      "type": "borderRadius",
+      "value": "8",
+      "description": ""
+    },
+    {
+      "name": "radius.tag",
+      "type": "borderRadius",
+      "value": "4",
+      "description": ""
+    },
+    {
+      "name": "space.1",
+      "type": "spacing",
+      "value": "4",
+      "description": ""
+    },
+    {
+      "name": "space.2",
+      "type": "spacing",
+      "value": "8",
+      "description": ""
+    },
+    {
+      "name": "space.3",
+      "type": "spacing",
+      "value": "12",
+      "description": ""
+    },
+    {
+      "name": "space.4",
+      "type": "spacing",
+      "value": "16",
+      "description": ""
+    },
+    {
+      "name": "space.6",
+      "type": "spacing",
+      "value": "24",
+      "description": ""
+    }
+  ],
+  "colors": [
+    {
+      "path": "RadRust",
+      "name": "ACCENT",
+      "color": "#6F61A8",
+      "opacity": 1
+    },
+    {
+      "path": "RadRust",
+      "name": "ACCENT_HOVER",
+      "color": "#7567B0",
+      "opacity": 1
+    },
+    {
+      "path": "RadRust",
+      "name": "ACCENT_PRESSED",
+      "color": "#645697",
+      "opacity": 1
+    },
+    {
+      "path": "RadRust",
+      "name": "ACCENT_TEXT",
+      "color": "#AA9DE0",
+      "opacity": 1
+    },
+    {
+      "path": "RadRust",
+      "name": "AVATAR_BG",
+      "color": "#292A35",
+      "opacity": 1
+    },
+    {
+      "path": "RadRust",
+      "name": "BORDER_CONTROL",
+      "color": "#494859",
+      "opacity": 1
+    },
+    {
+      "path": "RadRust",
+      "name": "CANVAS",
+      "color": "#101116",
+      "opacity": 1
+    },
+    {
+      "path": "RadRust",
+      "name": "DANGER",
+      "color": "#EC8A93",
+      "opacity": 1
+    },
+    {
+      "path": "RadRust",
+      "name": "DANGER_FILL",
+      "color": "#9B4D58",
+      "opacity": 1
+    },
+    {
+      "path": "RadRust",
+      "name": "DANGER_FILL_HOVER",
+      "color": "#AD5662",
+      "opacity": 1
+    },
+    {
+      "path": "RadRust",
+      "name": "HAIRLINE",
+      "color": "#2B2C37",
+      "opacity": 1
+    },
+    {
+      "path": "RadRust",
+      "name": "SUCCESS",
+      "color": "#2EE6A6",
+      "opacity": 1
+    },
+    {
+      "path": "RadRust",
+      "name": "SURFACE",
+      "color": "#17181E",
+      "opacity": 1
+    },
+    {
+      "path": "RadRust",
+      "name": "SURFACE_HOVER",
+      "color": "#23242E",
+      "opacity": 1
+    },
+    {
+      "path": "RadRust",
+      "name": "SURFACE_INPUT",
+      "color": "#13141A",
+      "opacity": 1
+    },
+    {
+      "path": "RadRust",
+      "name": "SURFACE_RAISED",
+      "color": "#1D1E26",
+      "opacity": 1
+    },
+    {
+      "path": "RadRust",
+      "name": "TEXT_MUTED",
+      "color": "#918EA0",
+      "opacity": 1
+    },
+    {
+      "path": "RadRust",
+      "name": "TEXT_PRIMARY",
+      "color": "#ECEBF1",
+      "opacity": 1
+    },
+    {
+      "path": "RadRust",
+      "name": "TEXT_SECONDARY",
+      "color": "#B6B3C2",
+      "opacity": 1
+    },
+    {
+      "path": "RadRust",
+      "name": "TOPO_RELAY",
+      "color": "#7C9CC4",
+      "opacity": 1
+    },
+    {
+      "path": "RadRust",
+      "name": "TOPO_UNKNOWN",
+      "color": "#7C798B",
+      "opacity": 1
+    },
+    {
+      "path": "RadRust",
+      "name": "WARNING",
+      "color": "#D9B474",
+      "opacity": 1
+    }
+  ],
+  "typographies": [
+    {
+      "path": "IBM Plex Mono",
+      "name": "Address",
+      "fontFamily": "IBM Plex Mono",
+      "fontWeight": "400",
+      "fontStyle": "normal",
+      "fontVariantId": "regular",
+      "fontSize": "10.5",
+      "lineHeight": "1.2",
+      "letterSpacing": "0",
+      "textTransform": "none"
+    },
+    {
+      "path": "IBM Plex Mono",
+      "name": "Kicker",
+      "fontFamily": "IBM Plex Mono",
+      "fontWeight": "500",
+      "fontStyle": "normal",
+      "fontVariantId": "500",
+      "fontSize": "9.5",
+      "lineHeight": "1.2",
+      "letterSpacing": "0",
+      "textTransform": "uppercase"
+    },
+    {
+      "path": "IBM Plex Mono",
+      "name": "Metrics",
+      "fontFamily": "IBM Plex Mono",
+      "fontWeight": "400",
+      "fontStyle": "normal",
+      "fontVariantId": "regular",
+      "fontSize": "10",
+      "lineHeight": "1.2",
+      "letterSpacing": "0",
+      "textTransform": "none"
+    },
+    {
+      "path": "Onest",
+      "name": "Body",
+      "fontFamily": "Onest",
+      "fontWeight": "400",
+      "fontStyle": "normal",
+      "fontVariantId": "regular",
+      "fontSize": "12",
+      "lineHeight": "1.35",
+      "letterSpacing": "0",
+      "textTransform": "none"
+    },
+    {
+      "path": "Onest",
+      "name": "Brand",
+      "fontFamily": "Onest",
+      "fontWeight": "600",
+      "fontStyle": "normal",
+      "fontVariantId": "600",
+      "fontSize": "16",
+      "lineHeight": "1.2",
+      "letterSpacing": "0",
+      "textTransform": "none"
+    },
+    {
+      "path": "Onest",
+      "name": "Caption",
+      "fontFamily": "Onest",
+      "fontWeight": "400",
+      "fontStyle": "normal",
+      "fontVariantId": "regular",
+      "fontSize": "10.5",
+      "lineHeight": "1.3",
+      "letterSpacing": "0",
+      "textTransform": "none"
+    },
+    {
+      "path": "Onest",
+      "name": "Label",
+      "fontFamily": "Onest",
+      "fontWeight": "500",
+      "fontStyle": "normal",
+      "fontVariantId": "500",
+      "fontSize": "11.5",
+      "lineHeight": "1.2",
+      "letterSpacing": "0",
+      "textTransform": "none"
+    },
+    {
+      "path": "Onest",
+      "name": "Modal Title",
+      "fontFamily": "Onest",
+      "fontWeight": "600",
+      "fontStyle": "normal",
+      "fontVariantId": "600",
+      "fontSize": "18",
+      "lineHeight": "1.2",
+      "letterSpacing": "0",
+      "textTransform": "none"
+    },
+    {
+      "path": "Onest",
+      "name": "Page Title",
+      "fontFamily": "Onest",
+      "fontWeight": "600",
+      "fontStyle": "normal",
+      "fontVariantId": "600",
+      "fontSize": "20",
+      "lineHeight": "1.2",
+      "letterSpacing": "0",
+      "textTransform": "none"
+    },
+    {
+      "path": "Onest",
+      "name": "Participant Name",
+      "fontFamily": "Onest",
+      "fontWeight": "500",
+      "fontStyle": "normal",
+      "fontVariantId": "500",
+      "fontSize": "12.5",
+      "lineHeight": "1.2",
+      "letterSpacing": "0",
+      "textTransform": "none"
+    },
+    {
+      "path": "Onest",
+      "name": "Profile Name",
+      "fontFamily": "Onest",
+      "fontWeight": "600",
+      "fontStyle": "normal",
+      "fontVariantId": "600",
+      "fontSize": "13.5",
+      "lineHeight": "1.2",
+      "letterSpacing": "0",
+      "textTransform": "none"
+    },
+    {
+      "path": "Onest",
+      "name": "Room Name",
+      "fontFamily": "Onest",
+      "fontWeight": "600",
+      "fontStyle": "normal",
+      "fontVariantId": "600",
+      "fontSize": "13",
+      "lineHeight": "1.2",
+      "letterSpacing": "0",
+      "textTransform": "none"
+    }
+  ],
+  "components": [
+    {
+      "path": "Avatar",
+      "name": "Peer"
+    },
+    {
+      "path": "Avatar",
+      "name": "Relay peer"
+    },
+    {
+      "path": "Avatar",
+      "name": "Self"
+    },
+    {
+      "path": "Badge",
+      "name": "Copied IP"
+    },
+    {
+      "path": "Badge",
+      "name": "Online"
+    },
+    {
+      "path": "Badge",
+      "name": "Severity"
+    },
+    {
+      "path": "Button",
+      "name": "Danger"
+    },
+    {
+      "path": "Button",
+      "name": "Disabled"
+    },
+    {
+      "path": "Button",
+      "name": "Focus"
+    },
+    {
+      "path": "Button",
+      "name": "Ghost"
+    },
+    {
+      "path": "Button",
+      "name": "Icon"
+    },
+    {
+      "path": "Button",
+      "name": "Primary"
+    },
+    {
+      "path": "Button",
+      "name": "Quiet Danger"
+    },
+    {
+      "path": "Button",
+      "name": "Tool"
+    },
+    {
+      "path": "Diagnostics",
+      "name": "Failed"
+    },
+    {
+      "path": "Diagnostics",
+      "name": "Partial"
+    },
+    {
+      "path": "Diagnostics",
+      "name": "Passed"
+    },
+    {
+      "path": "Diagnostics",
+      "name": "Running"
+    },
+    {
+      "path": "Edge",
+      "name": "P2P confirmed"
+    },
+    {
+      "path": "Edge",
+      "name": "Relay confirmed"
+    },
+    {
+      "path": "Edge",
+      "name": "Unknown"
+    },
+    {
+      "path": "Feedback",
+      "name": "Toast"
+    },
+    {
+      "path": "Feedback",
+      "name": "Wintun info"
+    },
+    {
+      "path": "Field",
+      "name": "With label"
+    },
+    {
+      "path": "Filter",
+      "name": "Dropdown all"
+    },
+    {
+      "path": "Filter",
+      "name": "Dropdown errors"
+    },
+    {
+      "path": "Form",
+      "name": "TCP check"
+    },
+    {
+      "path": "Form",
+      "name": "Wintun auto"
+    },
+    {
+      "path": "Form",
+      "name": "Wintun notice"
+    },
+    {
+      "path": "Health row",
+      "name": "Empty"
+    },
+    {
+      "path": "Health row",
+      "name": "Error"
+    },
+    {
+      "path": "Health row",
+      "name": "Restriction"
+    },
+    {
+      "path": "Health row",
+      "name": "Restriction active"
+    },
+    {
+      "path": "Health row",
+      "name": "Warning"
+    },
+    {
+      "path": "Input",
+      "name": "Default"
+    },
+    {
+      "path": "Input",
+      "name": "Error"
+    },
+    {
+      "path": "Input",
+      "name": "Focus"
+    },
+    {
+      "path": "Inspector",
+      "name": "Peer selected"
+    },
+    {
+      "path": "Inspector",
+      "name": "Self selected"
+    },
+    {
+      "path": "Menu",
+      "name": "Peer inline"
+    },
+    {
+      "path": "Menu",
+      "name": "Peer inline relay"
+    },
+    {
+      "path": "Menu",
+      "name": "Room"
+    },
+    {
+      "path": "Modal",
+      "name": "Confirm delete"
+    },
+    {
+      "path": "Modal",
+      "name": "Done"
+    },
+    {
+      "path": "Participant",
+      "name": "Degradation"
+    },
+    {
+      "path": "Participant",
+      "name": "Remote P2P"
+    },
+    {
+      "path": "Participant",
+      "name": "Remote Relay"
+    },
+    {
+      "path": "Participant",
+      "name": "Self"
+    },
+    {
+      "path": "Room row",
+      "name": "Collapsed connected"
+    },
+    {
+      "path": "Room row",
+      "name": "Collapsed disconnected"
+    },
+    {
+      "path": "Room row",
+      "name": "Expanded connected"
+    },
+    {
+      "path": "Room row",
+      "name": "Expanded disconnected"
+    },
+    {
+      "path": "Room row",
+      "name": "Starting"
+    },
+    {
+      "path": "Tag",
+      "name": "P2P"
+    },
+    {
+      "path": "Tag",
+      "name": "Relay"
+    },
+    {
+      "path": "Tag",
+      "name": "This is you"
+    },
+    {
+      "path": "Topology",
+      "name": "Legend"
+    },
+    {
+      "path": "Topology",
+      "name": "Peer node"
+    },
+    {
+      "path": "Topology",
+      "name": "Relay node"
+    },
+    {
+      "path": "Topology",
+      "name": "Room boundary"
+    },
+    {
+      "path": "Topology",
+      "name": "Self node selected"
+    }
+  ],
+  "fonts": [
+    {
+      "family": "Onest",
+      "variants": [
+        {
+          "weight": "100",
+          "style": "normal",
+          "variantId": "100"
+        },
+        {
+          "weight": "200",
+          "style": "normal",
+          "variantId": "200"
+        },
+        {
+          "weight": "300",
+          "style": "normal",
+          "variantId": "300"
+        },
+        {
+          "weight": "400",
+          "style": "normal",
+          "variantId": "regular"
+        },
+        {
+          "weight": "500",
+          "style": "normal",
+          "variantId": "500"
+        },
+        {
+          "weight": "600",
+          "style": "normal",
+          "variantId": "600"
+        },
+        {
+          "weight": "700",
+          "style": "normal",
+          "variantId": "700"
+        },
+        {
+          "weight": "800",
+          "style": "normal",
+          "variantId": "800"
+        },
+        {
+          "weight": "900",
+          "style": "normal",
+          "variantId": "900"
+        }
+      ]
+    },
+    {
+      "family": "IBM Plex Mono",
+      "variants": [
+        {
+          "weight": "100",
+          "style": "normal",
+          "variantId": "100"
+        },
+        {
+          "weight": "100",
+          "style": "italic",
+          "variantId": "100italic"
+        },
+        {
+          "weight": "200",
+          "style": "normal",
+          "variantId": "200"
+        },
+        {
+          "weight": "200",
+          "style": "italic",
+          "variantId": "200italic"
+        },
+        {
+          "weight": "300",
+          "style": "normal",
+          "variantId": "300"
+        },
+        {
+          "weight": "300",
+          "style": "italic",
+          "variantId": "300italic"
+        },
+        {
+          "weight": "400",
+          "style": "normal",
+          "variantId": "regular"
+        },
+        {
+          "weight": "400",
+          "style": "italic",
+          "variantId": "italic"
+        },
+        {
+          "weight": "500",
+          "style": "normal",
+          "variantId": "500"
+        },
+        {
+          "weight": "500",
+          "style": "italic",
+          "variantId": "500italic"
+        },
+        {
+          "weight": "600",
+          "style": "normal",
+          "variantId": "600"
+        },
+        {
+          "weight": "600",
+          "style": "italic",
+          "variantId": "600italic"
+        },
+        {
+          "weight": "700",
+          "style": "normal",
+          "variantId": "700"
+        },
+        {
+          "weight": "700",
+          "style": "italic",
+          "variantId": "700italic"
+        }
+      ]
+    }
+  ],
+  "sizes": {
+    "narrow": {
+      "w": 440,
+      "h": 660
+    },
+    "topology": {
+      "w": 920,
+      "h": 660
+    },
+    "titlebar": 38,
+    "pageHeader": 36,
+    "listSidePadding": 12,
+    "pagePanel": {
+      "left": 14,
+      "right": 14,
+      "top": 10,
+      "bottom": 14
+    },
+    "roomRow": 40,
+    "participantRow": 44,
+    "avatar": 28,
+    "button": 34,
+    "toolButton": 32,
+    "iconButton": 30,
+    "input": 36,
+    "menu": 300,
+    "healthPanel": 304,
+    "healthRow": 43,
+    "inspector": 206,
+    "modalCard": 352,
+    "radii": {
+      "tag": 4,
+      "small": 8,
+      "medium": 10,
+      "large": 12
+    },
+    "topologyWindow": {
+      "w": 920,
+      "h": 660,
+      "separateWindow": true
+    }
+  },
+  "iconSystem": {
+    "sizes": {
+      "titlebarBolt": 18,
+      "titlebarControls": 16,
+      "profilePower": 16,
+      "warningInfo": 15,
+      "toolbarSliders": 16,
+      "roomChevron": 16,
+      "roomPower": 16,
+      "roomMore": 16,
+      "participantCopy": 14,
+      "participantMore": 16,
+      "restriction": 14,
+      "motion": 16,
+      "motionChevron": 12,
+      "modalCheck": 16,
+      "installingShield": 18,
+      "installingCheck": 16,
+      "installingInfo": 14,
+      "basicsTile": 26,
+      "basicsSeverity": 24,
+      "emptyNetwork": 32,
+      "hubBolt": 28
+    },
+    "note": "Все иконки — с корректным viewBox; bounding box не пересекается с текстом; центр ±0.5–1 px."
+  },
+  "decisions": {
+    "wintun": "Переключатель удалён. Без прав администратора — предупреждение; с правами Wintun используется автоматически.",
+    "diagnostics": "Метрики диагностики — структурированный список «подпись — значение», без спарклайна.",
+    "topology": "Отдельное окно на комнату (не вкладка), открывается из меню комнаты; общая кнопка «Топология» убрана с главного тулбара. Рамка комнаты показывает принадлежность участников; health и выбранный участник — в правой колонке; фильтр — выпадающий; легенда только по маршрутам.",
+    "profile": "IP не показывается в шапке профиля; только в строках участников и сведениях о комнате.",
+    "installing": "Иконки выровнены по центрам контейнеров и строк.",
+    "participantIndent": "Участники в Main — вложенный список: аватар x26, имя/вторая строка x62, теги +12 px; правые колонки IP/копии/••• не двигаются.",
+    "adminWarning": "Тулбар на y96..130; список комнат поднят (y142/160/164..204/204..292); предупреждение без прав администратора — в самом низу окна над футером (y594..628), иконка и текст WARNING (#D9B474).",
+    "icons": "Все иконки пересозданы с целевым внутренним размером SVG (239 иконок, 0 несоответствий размеру)."
+  }
+}

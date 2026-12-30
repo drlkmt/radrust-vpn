@@ -1,0 +1,204 @@
+{
+  "project": "RadRust VPN — Design 0.8.0",
+  "file": "RadRust VPN 0.8.0 — UI",
+  "version": "0.8.0",
+  "designSystem": "Список v5 (обновление 29.12.2026 по 13 комментариям)",
+  "sizes": {
+    "narrow": {
+      "w": 440,
+      "h": 660
+    },
+    "topology": {
+      "w": 920,
+      "h": 660
+    },
+    "titlebar": 38,
+    "pageHeader": 36,
+    "listSidePadding": 12,
+    "pagePanel": {
+      "left": 14,
+      "right": 14,
+      "top": 10,
+      "bottom": 14
+    },
+    "roomRow": 40,
+    "participantRow": 44,
+    "avatar": 28,
+    "button": 34,
+    "toolButton": 32,
+    "iconButton": 30,
+    "input": 36,
+    "menu": 300,
+    "healthPanel": 304,
+    "healthRow": 43,
+    "inspector": 206,
+    "modalCard": 352,
+    "radii": {
+      "tag": 4,
+      "small": 8,
+      "medium": 10,
+      "large": 12
+    },
+    "topologyWindow": {
+      "w": 920,
+      "h": 660,
+      "separateWindow": true
+    }
+  },
+  "colors": {
+    "CANVAS": "#101116",
+    "SURFACE": "#17181E",
+    "SURFACE_RAISED": "#1D1E26",
+    "SURFACE_HOVER": "#23242E",
+    "SURFACE_INPUT": "#13141A",
+    "HAIRLINE": "#2B2C37",
+    "BORDER_CONTROL": "#494859",
+    "TEXT_PRIMARY": "#ECEBF1",
+    "TEXT_SECONDARY": "#B6B3C2",
+    "TEXT_MUTED": "#918EA0",
+    "ACCENT": "#6F61A8",
+    "ACCENT_HOVER": "#7567B0",
+    "ACCENT_PRESSED": "#645697",
+    "ACCENT_TEXT": "#AA9DE0",
+    "SUCCESS": "#2EE6A6",
+    "WARNING": "#D9B474",
+    "DANGER": "#EC8A93",
+    "DANGER_FILL": "#9B4D58",
+    "DANGER_FILL_HOVER": "#AD5662",
+    "TOPO_RELAY": "#7C9CC4",
+    "TOPO_UNKNOWN": "#7C798B",
+    "AVATAR_BG": "#292A35"
+  },
+  "typography": {
+    "families": [
+      "Onest",
+      "IBM Plex Mono"
+    ],
+    "weights": [
+      400,
+      500,
+      600
+    ],
+    "scale": [
+      "20/600 page title",
+      "18/600 modal title",
+      "16/600 brand/inspector",
+      "13.5/600 profile name",
+      "13/600 room name",
+      "12.5/500 participant",
+      "12.5/400 input",
+      "12/400 body",
+      "11.5/500 labels",
+      "11/500 captions",
+      "10.5/400 mono addresses/IP/version",
+      "10/400 mono metrics",
+      "9.5/500 mono kicker uppercase"
+    ]
+  },
+  "pages": [
+    {
+      "name": "Основы",
+      "frames": [
+        "Tokens / Colors",
+        "Typography",
+        "Spacing & Radii",
+        "Icons"
+      ]
+    },
+    {
+      "name": "Компоненты",
+      "frames": [
+        "Buttons — 01",
+        "Inputs — 02",
+        "Avatars, Tags, Badges — 03",
+        "Room & Participant rows — 04",
+        "Menus & Diagnostics — 05",
+        "Modal & Feedback — 06",
+        "Health rows & Filters — 07",
+        "Inspector & TCP form — 08",
+        "Topology nodes & edges — 09"
+      ]
+    },
+    {
+      "name": "Экраны 440×660",
+      "frames": [
+        "Main / Connected 2 peers",
+        "Main / Empty",
+        "Main / Collapsed + room menu",
+        "Main / Peer menu",
+        "Main / Diagnostics passed",
+        "Add network / Filled",
+        "Add network / Validation",
+        "Add network / Admin",
+        "Room Info / Single",
+        "Room Info / Multi",
+        "Settings",
+        "About",
+        "Wintun License",
+        "Delete / Confirm",
+        "Delete / Done"
+      ]
+    },
+    {
+      "name": "Топология 920×660",
+      "frames": [
+        "Topology / Self selected",
+        "Topology / Peer + TCP",
+        "Topology / Errors empty"
+      ]
+    },
+    {
+      "name": "Обновление",
+      "frames": [
+        "Checking",
+        "Required",
+        "Downloading 43%",
+        "Installing",
+        "Failed"
+      ]
+    },
+    {
+      "name": "Референсы",
+      "frames": [
+        "Official v0.8.0 screenshots (locked reference)"
+      ]
+    }
+  ],
+  "screenshots": "radrust-vpn/docs/screenshots/roster-*.png",
+  "decisions": {
+    "wintun": "Переключатель удалён. Без прав администратора — предупреждение; с правами Wintun используется автоматически.",
+    "diagnostics": "Метрики диагностики — структурированный список «подпись — значение», без спарклайна.",
+    "topology": "Отдельное окно на комнату (не вкладка), открывается из меню комнаты; общая кнопка «Топология» убрана с главного тулбара. Рамка комнаты показывает принадлежность участников; health и выбранный участник — в правой колонке; фильтр — выпадающий; легенда только по маршрутам.",
+    "profile": "IP не показывается в шапке профиля; только в строках участников и сведениях о комнате.",
+    "installing": "Иконки выровнены по центрам контейнеров и строк.",
+    "participantIndent": "Участники в Main — вложенный список: аватар x26, имя/вторая строка x62, теги +12 px; правые колонки IP/копии/••• не двигаются.",
+    "adminWarning": "Тулбар на y96..130; список комнат поднят (y142/160/164..204/204..292); предупреждение без прав администратора — в самом низу окна над футером (y594..628), иконка и текст WARNING (#D9B474).",
+    "icons": "Все иконки пересозданы с целевым внутренним размером SVG (239 иконок, 0 несоответствий размеру)."
+  },
+  "iconSystem": {
+    "sizes": {
+      "titlebarBolt": 18,
+      "titlebarControls": 16,
+      "profilePower": 16,
+      "warningInfo": 15,
+      "toolbarSliders": 16,
+      "roomChevron": 16,
+      "roomPower": 16,
+      "roomMore": 16,
+      "participantCopy": 14,
+      "participantMore": 16,
+      "restriction": 14,
+      "motion": 16,
+      "motionChevron": 12,
+      "modalCheck": 16,
+      "installingShield": 18,
+      "installingCheck": 16,
+      "installingInfo": 14,
+      "basicsTile": 26,
+      "basicsSeverity": 24,
+      "emptyNetwork": 32,
+      "hubBolt": 28
+    },
+    "note": "Все иконки — с корректным viewBox; bounding box не пересекается с текстом; центр ±0.5–1 px."
+  }
+}

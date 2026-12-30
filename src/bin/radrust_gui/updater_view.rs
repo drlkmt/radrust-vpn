@@ -23,7 +23,10 @@ enum GateView {
         total: u64,
         label: &'static str,
     },
-    Installing,
+    Installing {
+        received: u64,
+        total: u64,
+    },
     Failed(String),
 }
 
@@ -52,9 +55,12 @@ impl GateView {
                 TEXT_PRIMARY,
             ),
             Self::Working { label, .. } => ("Обновляем RadRust VPN", (*label).to_string(), TEXT_PRIMARY),
-            Self::Installing => (
+            Self::Installing { .. } => (
                 "Устанавливаем обновление…",
-                "RadRust VPN сейчас закроется, заменит EXE и откроется заново.".to_string(),
+                format!(
+                    "RadRust VPN v{} · текущая версия останется до успешной замены",
+                    env!("CARGO_PKG_VERSION")
+                ),
                 TEXT_PRIMARY,
             ),
             Self::Failed(_) => (
@@ -110,7 +116,13 @@ impl UpdaterApp {
                     label: "Скачиваем и проверяем обновление…",
                 };
             }
-            "installing" => self.view = GateView::Installing,
+            "installing" => {
+                let total = debug_update_info().asset_size;
+                self.view = GateView::Installing {
+                    received: total * 286 / 384,
+                    total,
+                };
+            }
             "failed" => {
                 self.view = GateView::Failed(
                     "Не удалось проверить последнюю версию: GitHub недоступен или превышен таймаут. Проверьте подключение к интернету, настройки прокси и системное время, затем повторите попытку. Если ошибка повторяется, скачайте официальный EXE и SHA256SUMS вручную со страницы GitHub Releases и сверьте SHA-256 перед запуском."
@@ -187,7 +199,13 @@ impl UpdaterApp {
                 }
                 GateEvent::CheckDone(Err(e)) => self.view = GateView::Failed(e),
                 GateEvent::InstallDone(Ok(())) => {
-                    self.view = GateView::Installing;
+                    let (received, total) = match &self.view {
+                        GateView::Working {
+                            received, total, ..
+                        } => (*received, *total),
+                        _ => (1, 1),
+                    };
+                    self.view = GateView::Installing { received, total };
                     ctx.send_viewport_cmd(ViewportCommand::Close);
                 }
                 GateEvent::InstallDone(Err(e)) => self.view = GateView::Failed(e),
@@ -228,7 +246,7 @@ impl UpdaterApp {
 impl eframe::App for UpdaterApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll(ctx);
-        paint_roster_titlebar(ctx);
+        paint_roster_titlebar(ctx, None);
         let mut action = UpdaterAction::None;
         egui::CentralPanel::default()
             .frame(Frame::new().fill(SURFACE).inner_margin(Margin {
@@ -265,7 +283,9 @@ fn paint_updater_card(ui: &mut Ui, view: &GateView, body_h: f32) {
         GateView::Working {
             received, total, ..
         } => paint_working_body(ui, *received, *total),
-        GateView::Installing => paint_installing_body(ui),
+        GateView::Installing { received, total } => {
+            paint_installing_body(ui, *received, *total)
+        }
         GateView::Failed(error) => paint_failed_body(ui, error, body_h),
     }
 }
@@ -286,10 +306,19 @@ fn updater_card<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
 
 fn paint_status_line(ui: &mut Ui, text: &str, severity: RosterSeverity) {
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        let (icon, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
-        paint_roster_severity(ui.painter(), icon.center(), 18.0, severity, SURFACE_RAISED);
-        ui.add(egui::Label::new(label_medium(text, 12.5, TEXT_PRIMARY)).wrap());
+        ui.spacing_mut().item_spacing.x = 7.0;
+        let (icon, _) = ui.allocate_exact_size(Vec2::splat(UPDATER_STATUS_CHECK_SIZE), Sense::hover());
+        if severity == RosterSeverity::Ok {
+            paint_check_mark(ui.painter(), icon.center(), UPDATER_STATUS_CHECK_SIZE, SUCCESS);
+        } else {
+            paint_roster_severity(ui.painter(), icon.center(), UPDATER_STATUS_CHECK_SIZE, severity, SURFACE_RAISED);
+        }
+        let color = if severity == RosterSeverity::Ok {
+            TEXT_SECONDARY
+        } else {
+            TEXT_PRIMARY
+        };
+        ui.add(egui::Label::new(label_medium(text, 11.5, color)).wrap());
     });
 }
 
@@ -367,12 +396,13 @@ fn paint_required_body(ui: &mut Ui, info: &UpdateInfo) {
         paint_version_strip(ui, info);
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let (icon, _) = ui.allocate_exact_size(Vec2::splat(13.0), Sense::hover());
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let (icon, _) =
+                ui.allocate_exact_size(Vec2::splat(UPDATER_WARNING_INFO_SIZE), Sense::hover());
             paint_roster_icon(
                 ui.painter(),
                 icon.center(),
-                13.0,
+                UPDATER_WARNING_INFO_SIZE,
                 RosterIcon::Info,
                 TEXT_MUTED,
             );
@@ -470,22 +500,102 @@ fn paint_working_body(ui: &mut Ui, received: u64, total: u64) {
     });
 }
 
-fn paint_installing_body(ui: &mut Ui) {
+fn paint_installing_body(ui: &mut Ui, received: u64, total: u64) {
     updater_card(ui, |ui| {
-        paint_status_line(
-            ui,
-            "Файл проверен по SHA-256, установщик запущен",
-            RosterSeverity::Info,
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            let (orbit, _) =
+                ui.allocate_exact_size(Vec2::splat(UPDATER_ORBIT_SIZE), Sense::hover());
+            ui.painter()
+                .circle_filled(orbit.center(), UPDATER_ORBIT_SIZE * 0.5, SURFACE_INPUT);
+            ui.painter().circle_stroke(
+                orbit.center(),
+                UPDATER_ORBIT_SIZE * 0.5 - 1.0,
+                Stroke::new(1.5_f32, TOPO_RELAY),
+            );
+            paint_roster_icon(
+                ui.painter(),
+                orbit.center(),
+                UPDATER_SHIELD_SIZE,
+                RosterIcon::Shield,
+                ACCENT_TEXT,
+            );
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                ui.add(
+                    egui::Label::new(label_semi(
+                        "Проверяем SHA-256 и заменяем EXE",
+                        13.0,
+                        TEXT_PRIMARY,
+                    ))
+                    .wrap(),
+                );
+                ui.add(
+                    egui::Label::new(label_regular(
+                        "Программа будет закрыта и открыта заново. Не выключайте компьютер.",
+                        11.0,
+                        TEXT_SECONDARY,
+                    ))
+                    .wrap(),
+                );
+            });
+        });
+        ui.add_space(16.0);
+        let fraction = if total > 0 {
+            (received as f32 / total as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let (track, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 10.0), Sense::hover());
+        let radius = CornerRadius::same(5);
+        let painter = ui.painter().clone();
+        painter.rect_filled(track, radius, SURFACE_INPUT);
+        let filled_width = track.width() * fraction;
+        if filled_width > 0.0 {
+            let filled =
+                Rect::from_min_size(track.min, Vec2::new(filled_width, track.height()));
+            painter.rect_filled(filled, radius, ACCENT);
+        }
+        painter.rect_stroke(
+            track,
+            radius,
+            Stroke::new(1.0_f32, HAIRLINE),
+            StrokeKind::Inside,
         );
-        ui.add_space(8.0);
-        ui.add(
-            egui::Label::new(label_regular(
-                "Не выключайте компьютер до повторного открытия RadRust VPN. Если окно не закроется само, его можно закрыть кнопкой в заголовке.",
-                11.5,
-                TEXT_MUTED,
-            ))
-            .wrap(),
-        );
+        ui.add_space(12.0);
+        paint_status_line(ui, "SHA-256 проверен · записываем новый файл", RosterSeverity::Ok);
+        ui.add_space(12.0);
+        Frame::new()
+            .fill(SURFACE_INPUT)
+            .stroke(Stroke::new(1.0_f32, HAIRLINE))
+            .corner_radius(CornerRadius::same(RADIUS_MEDIUM))
+            .inner_margin(Margin::symmetric(12, 10))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let (icon, _) = ui.allocate_exact_size(
+                        Vec2::splat(UPDATER_WARNING_INFO_SIZE),
+                        Sense::hover(),
+                    );
+                    paint_roster_icon(
+                        ui.painter(),
+                        icon.center(),
+                        UPDATER_WARNING_INFO_SIZE,
+                        RosterIcon::Info,
+                        TEXT_MUTED,
+                    );
+                    ui.add(
+                        egui::Label::new(label_regular(
+                            "Не запускайте новый EXE вручную во время установки. При ошибке текущая версия останется на диске.",
+                            10.5,
+                            TEXT_MUTED,
+                        ))
+                        .wrap(),
+                    );
+                });
+            });
     });
 }
 
@@ -592,7 +702,25 @@ fn paint_updater_actions(ui: &mut Ui, view: &GateView) -> UpdaterAction {
                         action = UpdaterAction::Close;
                     }
                 }
-                GateView::Working { .. } | GateView::Installing => {}
+                GateView::Installing { .. } => {
+                    let _ = roster_button(
+                        ui,
+                        124.0,
+                        34.0,
+                        "Устанавливаем…",
+                        RosterButtonKind::Ghost,
+                        false,
+                    );
+                    let _ = roster_button(
+                        ui,
+                        114.0,
+                        34.0,
+                        "Закрыть",
+                        RosterButtonKind::Ghost,
+                        false,
+                    );
+                }
+                GateView::Working { .. } => {}
             }
         },
     );

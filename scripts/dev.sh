@@ -29,6 +29,7 @@ RadRust Linux/WSL developer tasks
 
   bash scripts/dev.sh doctor         Check Linux Rust, musl, GCC and GDB
   bash scripts/dev.sh fmt            Format Rust sources
+  bash scripts/dev.sh design-check   Verify approved Penpot design bundle and UI lock
   bash scripts/dev.sh fmt-check      Verify formatting
   bash scripts/dev.sh check          Type-check portable lib, hub, integration tests, Linux example
   bash scripts/dev.sh lint           Clippy on portable targets, warnings denied
@@ -42,6 +43,17 @@ RadRust Linux/WSL developer tasks
 Linux artifacts are kept in target-wsl/ so Windows and WSL never share build
 state. The WSL environment is provisioned per-user under ~/.cargo and ~/.rustup.
 EOF
+}
+
+design_check() {
+  section 'Design bundle verification'
+  local py=''
+  if have python3; then py='python3'; elif have python; then py='python'; fi
+  if [[ -z "$py" ]]; then
+    echo 'Python 3 was not found. Install python3 or run scripts/design/verify_design.py with any Python 3 interpreter.' >&2
+    return 1
+  fi
+  "$py" scripts/design/verify_design.py
 }
 
 doctor() {
@@ -98,7 +110,9 @@ case "$TASK" in
   check) cargo_run check --locked --lib --bin radrust-hub --example linux-tun-peer ;;
   lint) cargo_run clippy --locked --lib --bin radrust-hub --examples -- -D warnings ;;
   test) cargo_run test --locked --lib --bin radrust-hub "$@" ;;
+  design-check) design_check ;;
   verify)
+    design_check
     cargo_run fmt --all -- --check
     cargo_run clippy --locked --lib --bin radrust-hub --examples -- -D warnings
     cargo_run test --locked --lib --bin radrust-hub

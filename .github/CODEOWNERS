@@ -1,0 +1,11 @@
+# Design source of truth and design-governed files require owner review.
+# Enable "Require review from Code Owners" in branch protection for this to be enforced by GitHub.
+/design/penpot/ @drlkmt
+/scripts/design/ @drlkmt
+/src/bin/radrust_gui/ @drlkmt
+/src/bin/radrust-gui.rs @drlkmt
+/docs/DESIGN.md @drlkmt
+/docs/screenshots/ @drlkmt
+/assets/fonts/ @drlkmt
+/assets/radrust-icon* @drlkmt
+/scripts/generate_icon.py @drlkmt

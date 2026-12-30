@@ -31,6 +31,194 @@ struct PeerDisplay {
     issue: Option<PeerIssue>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ParticipantColumns {
+    avatar_center_x: f32,
+    info_left: f32,
+    ip_left: f32,
+    ip_width: f32,
+    copy_center_x: f32,
+    more_center_x: f32,
+    chip_left: f32,
+    chip_right: f32,
+}
+
+/// Approved nested participant grid (CB-001/CB-009). Both self and peer rows
+/// share one geometry; the action zone is reserved even when self has no menu.
+fn participant_columns(row_left: f32, row_right: f32) -> ParticipantColumns {
+    let chip_right = row_right - 47.0;
+    let chip_left = chip_right - 177.0;
+    ParticipantColumns {
+        avatar_center_x: row_left + 28.0,
+        info_left: row_left + 50.0,
+        ip_left: chip_left + 6.0,
+        ip_width: 144.0,
+        copy_center_x: chip_right - 12.0,
+        more_center_x: row_right - 23.0,
+        chip_left,
+        chip_right,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DiagnosticTone {
+    Neutral,
+    Muted,
+    Success,
+    Warning,
+    Danger,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DiagnosticMetricRow {
+    label: &'static str,
+    value: String,
+    tone: DiagnosticTone,
+}
+
+fn diagnostic_tone_color(tone: DiagnosticTone) -> Color32 {
+    match tone {
+        DiagnosticTone::Neutral => TEXT_PRIMARY,
+        DiagnosticTone::Muted => TEXT_MUTED,
+        DiagnosticTone::Success => SUCCESS,
+        DiagnosticTone::Warning => WARNING,
+        DiagnosticTone::Danger => DANGER,
+    }
+}
+
+fn diagnostic_metric_rows(
+    kind: DiagnosticKind,
+    diagnostic: &PeerDiagnostic,
+) -> Vec<DiagnosticMetricRow> {
+    let phase = diagnostic.phase;
+    let partial = phase == DiagnosticPhase::Partial;
+    let failed = phase == DiagnosticPhase::Failed;
+    let passed = phase == DiagnosticPhase::Passed;
+    let count_label = if kind == DiagnosticKind::Ping {
+        "Ответов"
+    } else {
+        "Доставлено"
+    };
+    let shortfall = diagnostic.received < diagnostic.planned;
+    let count_tone = if shortfall && failed {
+        DiagnosticTone::Danger
+    } else if shortfall && partial {
+        DiagnosticTone::Warning
+    } else {
+        DiagnosticTone::Neutral
+    };
+    let loss_value = diagnostic
+        .loss_percent
+        .map(|value| format!("{value}%"))
+        .unwrap_or_else(|| "—".to_string());
+    let loss_tone = match diagnostic.loss_percent {
+        None => DiagnosticTone::Muted,
+        Some(value) if failed && value > 0 => DiagnosticTone::Danger,
+        Some(value) if partial && value > 0 => DiagnosticTone::Warning,
+        Some(_) => DiagnosticTone::Neutral,
+    };
+    let rtt_value = if diagnostic.min_ms.is_none()
+        && diagnostic.avg_ms.is_none()
+        && diagnostic.max_ms.is_none()
+    {
+        "—".to_string()
+    } else {
+        let part = |value: Option<u32>| value.map(rtt_text).unwrap_or_else(|| "—".to_string());
+        format!(
+            "мин {} · средн {} · макс {} мс",
+            part(diagnostic.min_ms),
+            part(diagnostic.avg_ms),
+            part(diagnostic.max_ms)
+        )
+    };
+    let rtt_missing = diagnostic.min_ms.is_none()
+        || diagnostic.avg_ms.is_none()
+        || diagnostic.max_ms.is_none();
+    let rtt_tone = if rtt_missing && failed {
+        DiagnosticTone::Danger
+    } else if rtt_missing && partial {
+        DiagnosticTone::Warning
+    } else if rtt_value == "—" {
+        DiagnosticTone::Muted
+    } else {
+        DiagnosticTone::Neutral
+    };
+    let (route_value, route_tone) = match diagnostic.route {
+        Some(DiagnosticRoute::Direct) if passed => ("P2P".to_string(), DiagnosticTone::Success),
+        Some(DiagnosticRoute::Direct) => ("P2P".to_string(), DiagnosticTone::Neutral),
+        Some(DiagnosticRoute::Relay) => ("relay".to_string(), DiagnosticTone::Neutral),
+        Some(DiagnosticRoute::Mixed) => ("P2P + relay".to_string(), DiagnosticTone::Neutral),
+        None if failed => ("—".to_string(), DiagnosticTone::Danger),
+        None if partial => ("—".to_string(), DiagnosticTone::Warning),
+        None => ("—".to_string(), DiagnosticTone::Muted),
+    };
+    vec![
+        DiagnosticMetricRow {
+            label: count_label,
+            value: format!("{} / {}", diagnostic.received, diagnostic.planned),
+            tone: count_tone,
+        },
+        DiagnosticMetricRow {
+            label: "Потери",
+            value: loss_value,
+            tone: loss_tone,
+        },
+        DiagnosticMetricRow {
+            label: "RTT",
+            value: rtt_value,
+            tone: rtt_tone,
+        },
+        DiagnosticMetricRow {
+            label: "Маршрут",
+            value: route_value,
+            tone: route_tone,
+        },
+    ]
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WintunNoticeKind {
+    Warning,
+    Auto,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct WintunNotice {
+    kind: WintunNoticeKind,
+    title: &'static str,
+    body: String,
+}
+
+fn wintun_page_notice(can_wintun: bool, elevated: bool, settings: bool) -> WintunNotice {
+    if can_wintun {
+        WintunNotice {
+            kind: WintunNoticeKind::Auto,
+            title: "Wintun будет использован автоматически",
+            body: "Запущено с правами администратора — доступен полноценный виртуальный LAN."
+                .to_string(),
+        }
+    } else if elevated {
+        WintunNotice {
+            kind: WintunNoticeKind::Warning,
+            title: "Wintun недоступен",
+            body: "wintun.dll не найден рядом с EXE: сейчас доступны участники без IP-трафика."
+                .to_string(),
+        }
+    } else if settings {
+        WintunNotice {
+            kind: WintunNoticeKind::Warning,
+            title: "Wintun недоступен без прав администратора",
+            body: "Wintun включается автоматически при запуске от имени администратора. Сейчас доступны участники и диагностика без IP-трафика; для полноценного VPN перезапустите EXE от имени администратора.".to_string(),
+        }
+    } else {
+        WintunNotice {
+            kind: WintunNoticeKind::Warning,
+            title: "Wintun недоступен без прав администратора",
+            body: "RadRust VPN запущено без прав администратора. Доступны участники и диагностика без IP-трафика. Для полноценного VPN закройте окно и запустите EXE от имени администратора.".to_string(),
+        }
+    }
+}
+
 impl PeerDisplay {
     fn metrics_line(&self, is_self: bool) -> String {
         if is_self {
@@ -181,27 +369,6 @@ fn reconcile_expanded_room(current: Option<String>, order: &[String]) -> Option<
     }
 }
 
-fn topology_target_room(
-    model: &GuiModel,
-    room_order: &[String],
-    expanded_room: Option<&str>,
-) -> Option<String> {
-    if let Some(id) = expanded_room {
-        if model.store.networks.iter().any(|n| n.id == id) {
-            return Some(id.to_string());
-        }
-    }
-    if let Some(id) = room_order.iter().find(|id| {
-        model.snapshots.get(*id).is_some_and(|s| s.state == "connected")
-    }) {
-        return Some(id.clone());
-    }
-    room_order
-        .iter()
-        .find(|id| model.store.networks.iter().any(|n| &n.id == *id))
-        .cloned()
-}
-
 #[cfg(test)]
 mod roster_model_tests {
     use super::*;
@@ -273,26 +440,130 @@ mod roster_model_tests {
     }
 
     #[test]
-    fn topology_target_prefers_expanded_then_connected_then_first() {
-        let model = GuiModel {
-            store: radrust::gui_backend::GuiStore {
-                version: 1,
-                display_name: "Алексей".into(),
-                networks: vec![
-                    SavedNetwork { id: "a".into(), name: "A".into(), address: "a:1".into(), created_at_ms: 0, last_used_ms: 0 },
-                    SavedNetwork { id: "b".into(), name: "B".into(), address: "b:1".into(), created_at_ms: 0, last_used_ms: 0 },
-                ],
-                use_tun: false,
-            },
-            snapshots: Default::default(),
-            last_error: None,
-            can_wintun: false,
-            elevated: false,
-            generation: 0,
-        };
-        let order = vec!["a".to_string(), "b".to_string()];
-        assert_eq!(topology_target_room(&model, &order, Some("b")), Some("b".into()));
-        assert_eq!(topology_target_room(&model, &order, None), Some("a".into()));
-        assert_eq!(topology_target_room(&model, &[], None), None);
+    fn participant_columns_reserve_same_right_zone_for_self_and_peer() {
+        let cols = participant_columns(12.0, 428.0);
+        assert_eq!(cols.avatar_center_x, 40.0);
+        assert_eq!(cols.info_left, 62.0);
+        assert_eq!(cols.ip_left, 210.0);
+        assert_eq!(cols.ip_width, 144.0);
+        assert_eq!(cols.chip_left + 6.0, cols.ip_left);
+        assert_eq!(cols.chip_right - 12.0, cols.copy_center_x);
+        assert_eq!(cols.copy_center_x, 369.0);
+        assert_eq!(cols.more_center_x, 405.0);
+        assert_eq!(cols.chip_left, 204.0);
+        assert_eq!(cols.chip_right, 381.0);
+        // The approved grid is identical no matter which row asks for it.
+        assert_eq!(cols, participant_columns(12.0, 428.0));
+    }
+
+    fn diagnostic(
+        kind: DiagnosticKind,
+        phase: DiagnosticPhase,
+        received: u8,
+        planned: u8,
+        loss: Option<u8>,
+        rtt: Option<(Option<u32>, Option<u32>, Option<u32>)>,
+        route: Option<DiagnosticRoute>,
+    ) -> PeerDiagnostic {
+        let (min_ms, avg_ms, max_ms) = rtt.unwrap_or((None, None, None));
+        PeerDiagnostic {
+            kind,
+            phase,
+            sent: received,
+            received,
+            planned,
+            loss_percent: loss,
+            min_ms,
+            avg_ms,
+            max_ms,
+            route,
+            detail_code: None,
+            started_at_ms: 0,
+            finished_at_ms: None,
+        }
+    }
+
+    #[test]
+    fn diagnostic_rows_format_passed_ping_and_forwarding() {
+        let ping = diagnostic(
+            DiagnosticKind::Ping,
+            DiagnosticPhase::Passed,
+            4,
+            4,
+            Some(0),
+            Some((Some(0), Some(1), Some(2))),
+            Some(DiagnosticRoute::Direct),
+        );
+        let rows = diagnostic_metric_rows(DiagnosticKind::Ping, &ping);
+        let values: Vec<_> = rows.iter().map(|r| (r.label, r.value.as_str(), r.tone)).collect();
+        assert_eq!(values[0], ("Ответов", "4 / 4", DiagnosticTone::Neutral));
+        assert_eq!(values[1], ("Потери", "0%", DiagnosticTone::Neutral));
+        assert_eq!(values[2].0, "RTT");
+        assert_eq!(values[2].1, "мин <1 · средн 1 · макс 2 мс");
+        assert_eq!(values[3], ("Маршрут", "P2P", DiagnosticTone::Success));
+
+        let forwarding = diagnostic(
+            DiagnosticKind::Forwarding,
+            DiagnosticPhase::Passed,
+            3,
+            3,
+            Some(0),
+            Some((Some(1), Some(2), Some(3))),
+            Some(DiagnosticRoute::Mixed),
+        );
+        let rows = diagnostic_metric_rows(DiagnosticKind::Forwarding, &forwarding);
+        assert_eq!(rows[0].label, "Доставлено");
+        assert_eq!(rows[3].value, "P2P + relay");
+    }
+
+    #[test]
+    fn diagnostic_rows_keep_missing_values_honest_and_highlight_problems() {
+        let partial = diagnostic(
+            DiagnosticKind::Forwarding,
+            DiagnosticPhase::Partial,
+            2,
+            3,
+            Some(33),
+            Some((Some(1), Some(2), None)),
+            Some(DiagnosticRoute::Relay),
+        );
+        let rows = diagnostic_metric_rows(DiagnosticKind::Forwarding, &partial);
+        assert_eq!(rows[0].tone, DiagnosticTone::Warning);
+        assert_eq!(rows[1].tone, DiagnosticTone::Warning);
+        assert_eq!(rows[1].value, "33%");
+        assert_eq!(rows[2].value, "мин 1 · средн 2 · макс — мс");
+        assert_eq!(rows[2].tone, DiagnosticTone::Warning);
+        assert_eq!(rows[3].tone, DiagnosticTone::Neutral);
+
+        let failed = diagnostic(
+            DiagnosticKind::Ping,
+            DiagnosticPhase::Failed,
+            0,
+            4,
+            None,
+            None,
+            None,
+        );
+        let rows = diagnostic_metric_rows(DiagnosticKind::Ping, &failed);
+        assert_eq!(rows[0].tone, DiagnosticTone::Danger);
+        assert_eq!(rows[1].value, "—");
+        assert_eq!(rows[1].tone, DiagnosticTone::Muted);
+        assert_eq!(rows[2].value, "—");
+        assert_eq!(rows[2].tone, DiagnosticTone::Danger);
+        assert_eq!(rows[3].tone, DiagnosticTone::Danger);
+    }
+
+    #[test]
+    fn wintun_page_notices_match_the_approved_copy() {
+        let auto = wintun_page_notice(true, true, false);
+        assert_eq!(auto.kind, WintunNoticeKind::Auto);
+        assert_eq!(auto.title, "Wintun будет использован автоматически");
+        assert!(auto.body.contains("полноценный виртуальный LAN"));
+        let add = wintun_page_notice(false, false, false);
+        assert_eq!(add.kind, WintunNoticeKind::Warning);
+        assert_eq!(add.title, "Wintun недоступен без прав администратора");
+        assert!(add.body.contains("закройте окно"));
+        let settings = wintun_page_notice(false, false, true);
+        assert!(settings.body.contains("перезапустите EXE"));
     }
 }

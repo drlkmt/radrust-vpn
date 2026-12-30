@@ -1,0 +1,130 @@
+{
+  "schemaVersion": 1,
+  "designRevision": 1,
+  "changes": [
+    {
+      "id": "CB-001",
+      "title": "Сетка IP и отступ тега участника",
+      "area": "Main → строки участников",
+      "sources": [
+        "FB-001",
+        "FB-002",
+        "Penpot #2",
+        "Penpot #3"
+      ],
+      "status": "done"
+    },
+    {
+      "id": "CB-002",
+      "title": "Тулбар главного экрана: убрать «Топологию», выровнять «Настройки»",
+      "area": "Main → тулбар",
+      "sources": [
+        "FB-003",
+        "FB-004",
+        "Penpot #4",
+        "Penpot #5"
+      ],
+      "status": "done"
+    },
+    {
+      "id": "CB-003",
+      "title": "Убрать IP из шапки профиля",
+      "area": "Main → профиль",
+      "sources": [
+        "FB-005",
+        "Penpot #6"
+      ],
+      "status": "done"
+    },
+    {
+      "id": "CB-004",
+      "title": "Wintun без ручного переключателя",
+      "area": "Add network / Settings → Wintun",
+      "sources": [
+        "FB-006",
+        "Penpot #7"
+      ],
+      "status": "done"
+    },
+    {
+      "id": "CB-005",
+      "title": "Диагностика структурированным списком",
+      "area": "Main → диагностика",
+      "sources": [
+        "FB-007",
+        "Penpot #8"
+      ],
+      "status": "done"
+    },
+    {
+      "id": "CB-006",
+      "title": "Топология: отдельное окно на комнату и упрощение",
+      "area": "Топология",
+      "sources": [
+        "FB-008",
+        "FB-009",
+        "FB-010",
+        "FB-013",
+        "Penpot #9",
+        "Penpot #10",
+        "Penpot #11",
+        "Penpot #14"
+      ],
+      "status": "done"
+    },
+    {
+      "id": "CB-007",
+      "title": "Выравнивание иконок Installing",
+      "area": "Обновление → Installing",
+      "sources": [
+        "FB-011",
+        "FB-012",
+        "Penpot #12",
+        "Penpot #13"
+      ],
+      "status": "done"
+    },
+    {
+      "id": "CB-008",
+      "title": "Единая система размеров и центровки иконок",
+      "area": "Все экраны / компоненты → иконки",
+      "sources": [
+        "FB-014",
+        "FB-015",
+        "FB-016",
+        "FB-017",
+        "FB-018",
+        "FB-019",
+        "FB-020",
+        "FB-021",
+        "FB-022",
+        "FB-024",
+        "FB-025",
+        "Penpot #15-#23",
+        "Penpot #25",
+        "Penpot #26"
+      ],
+      "status": "done"
+    },
+    {
+      "id": "CB-009",
+      "title": "Участники как вложенный список комнаты",
+      "area": "Main → строки участников",
+      "sources": [
+        "FB-023",
+        "Penpot #24"
+      ],
+      "status": "done"
+    },
+    {
+      "id": "CB-010",
+      "title": "Предупреждение без прав администратора в самом низу окна",
+      "area": "Main → предупреждение",
+      "sources": [
+        "FB-026",
+        "Penpot #27"
+      ],
+      "status": "done"
+    }
+  ]
+}
