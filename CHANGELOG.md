@@ -2,6 +2,28 @@
 
 Формат основан на Keep a Changelog; версии следуют Semantic Versioning.
 
+## [0.9.0] — 2026-12-30
+
+### Added
+
+- **Утверждённый Penpot-дизайн revision 1 стал частью репозитория:** `design/penpot/` содержит `.penpot`-архив, `design-system.json`, `manifest.json`, `APPROVALS.md`, спецификации и `ui-lock.json`; добавлены `scripts/design/verify_design.py`, `freeze_design.py`, `update_ui_lock.py`, `guard_design_diff.py`, job `design-integrity` в CI и правило в `AGENTS.md`.
+- **Внедрены все одобренные изменения CB-001…CB-010:** вложенный список участников с единой сеткой IP/копирования/меню; тулбар из двух кнопок; профиль без IP; Wintun без ручных переключателей с пассивными предупреждениями/автоблоком; диагностика вертикальным списком метрик; топология отдельными OS-окнами 920×660 на комнату с новой компоновкой, health-dropdown, инспектором и TCP-карточкой; выровненный Installing; единая система иконок; предупреждение без прав в самом низу Main.
+- **Тесты:** `roster_model` (сетка участников, диагностические строки, Wintun-уведомления), `theme_tests` (карта иконок), `topology_tests` (реестр окон, watcher, числительные); всего 80 Windows-тестов и 40 переносимых.
+
+### Changed
+
+- **Main 440×660:** фиксированная сетка (тулбар y96..130, комнаты с y142, предупреждение y594..628, футер с y644); профиль без IP; полная строка метрик участника; футер не обрезается.
+- **Топология:** вместо `Screen::Topology`/resize главного окна используется `show_viewport_deferred` с `ViewportId` на комнату и `GuiBackendHandle`; главное окно не меняет экран/размер; закрытие/Esc/удаление комнаты выключает `WatchTopology`; убраны нижний инспектор 188 px, фильтры 2×2 и кнопка активного аудита.
+- **Установка обновлений:** экран `Installing` приведён к утверждённому фрейму (орбита 32×32 со щитом 18, галочка статуса 16, info 14, прогресс по фактическим `received/total`); логика установки и SHA-256-проверка не менялись.
+- **Документация и снимки:** актуализированы `docs/DESIGN.md`, `docs/ARCHITECTURE.md`, `AGENTS.md`, `README.md`, `design/penpot/CHANGE_BACKLOG.md`, `approved-changes.json`; 16 скриншотов `docs/screenshots/roster-*.png` пересняты с реального debug-окна.
+
+### Verification
+
+- `scripts\dev.cmd verify` — design-check, fmt-check, clippy `-D warnings`, nextest **80/80 passed**; `scripts\dev.cmd test-cargo` — **OK**; `scripts\dev.cmd linux verify` — **40/40 passed**; `scripts\dev.cmd doctor` — официальный Wintun 0.14.1; `scripts\dev.cmd e2e` — **OK**.
+- `verify_design.py`: revision 1, 36 locked UI files, 10 approved changes (0 pending); `guard_design_diff.py --base 2d1bba4` — **OK**.
+- Elevated GUI/Wintun smoke: `can_wintun=true`, адаптер `RadRustVPN` Up, `10.66.0.1/16`, ping 2/2; admin-экраны Add/Settings показывают нейтральный Wintun-блок; адаптер и QA-процессы убраны.
+- Протокол v2, формат профиля, транспорт, сервер и Wintun не менялись. Локальные `bin/`/`dist/` остаются снимками официального v0.8.0.
+
 ## [0.8.0] — 2026-12-28
 
 ### Changed
