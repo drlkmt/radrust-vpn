@@ -76,6 +76,10 @@
 
 `ring` собирается из C через `cc-rs`/GCC. В ограниченной Windows-сессии дочерний компилятор может не получить запись в системный `%TEMP%`. `.cargo/config.toml` задаёт относительные `TMP`/`TEMP` = `.dev-tmp`, а `dev.ps1` дополнительно создаёт каталог и выставляет их в процессе. Это устраняет ошибку `Cannot create temporary file in ...Temp` без изменения системных ACL и без хранения scratch вне проекта. Cargo и rust-analyzer читают этот config автоматически.
 
+### E2E-тест самообновления (Windows)
+
+`tests/updater_e2e.rs` проверяет реальную транзакцию обновления: `Fake`-транспорт проходит через production `check_latest` и `download_verified_at`, затем настоящий `radrust.exe` запускается как helper (`--apply-update`) и заменяет тестовый EXE через Windows API. Покрыты успешная замена с перезапуском, откат при быстром падении новой версии, отказы валидации и таймауты. Тесты работают во временном `CARGO_TARGET_TMPDIR`, передают helper изолированный `LOCALAPPDATA` через окружение дочернего процесса, используют минимальные PE-фикстуры вместо GUI и не трогают установленный клиент или реальный `%LOCALAPPDATA%\RadRustVPN\updater`. Флаг `--no-error-dialog` у helper только заменяет модальный `MessageBoxW` на stderr для тестов; production-запуск его не передаёт.
+
 ### VS Code
 
 Откройте папку `radrust-vpn` (не весь родительский workspace) как рабочую. Расширения предложит `.vscode/extensions.json`; rust-analyzer использует `clippy -D warnings`, а `rust-analyzer.exe` доступен в `.cargo\bin`. Задачи: `Terminal → Run Task… → RadRust: …` (`verify` и `test` — группы по умолчанию). Отладка: `RadRust: debug Windows GUI` (изолированный профиль `target/dev-gui-profile`, без прав администратора) и `RadRust: debug hub (loopback dev room)` на `127.0.0.1:42891` с state в `target/dev-hub-state`. Отладочные сборки могут включать тестовые хуки; релизные — нет.

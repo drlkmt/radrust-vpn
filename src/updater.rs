@@ -353,7 +353,7 @@ pub fn download_verified(
     download_verified_at(updater_root(), transport, info, progress)
 }
 
-fn download_verified_at(
+pub fn download_verified_at(
     root: PathBuf,
     transport: &mut dyn UpdateTransport,
     info: &UpdateInfo,
@@ -442,14 +442,36 @@ fn installer_source_within_root(download: &Path, root: &Path) -> Result<PathBuf,
     Ok(source)
 }
 
-pub fn launch_installer(download: &Path, expected_sha256: &str) -> Result<(), String> {
-    if !valid_sha(expected_sha256) {
+pub struct LaunchParams<'a> {
+    pub download: &'a Path,
+    pub expected_sha256: &'a str,
+    pub updater_root: &'a Path,
+    pub target: &'a Path,
+    pub helper_source: &'a Path,
+    pub parent_pid: u32,
+    /// Overrides `LOCALAPPDATA` for the spawned helper. Used by tests to isolate
+    /// the helper's `updater_root()` without changing the test process environment.
+    pub helper_local_appdata: Option<&'a Path>,
+    pub ready_timeout: Duration,
+}
+
+pub struct LaunchHandle {
+    pub helper: std::process::Child,
+    pub job_dir: PathBuf,
+    pub ready: PathBuf,
+    pub nonce: String,
+}
+
+/// Launch the self-update helper with explicit paths and timeouts.
+/// Production `launch_installer` is a thin wrapper that fills these parameters
+/// from the current process; integration tests inject a temporary root, target
+/// and parent PID.
+pub fn launch_installer_at(params: LaunchParams<'_>) -> Result<LaunchHandle, String> {
+    if !valid_sha(params.expected_sha256) {
         return Err("Некорректный ожидаемый SHA-256".into());
     }
-    let target = fs::canonicalize(
-        std::env::current_exe().map_err(|_| "Не удалось определить путь программы".to_string())?,
-    )
-    .map_err(|_| "Не удалось определить путь программы".to_string())?;
+    let target = fs::canonicalize(params.target)
+        .map_err(|_| "Не удалось определить путь программы".to_string())?;
     if !target.is_file()
         || target
             .extension()
@@ -457,31 +479,43 @@ pub fn launch_installer(download: &Path, expected_sha256: &str) -> Result<(), St
     {
         return Err("Текущий файл программы не является EXE".into());
     }
-    let root = updater_root();
-    let source = installer_source_within_root(download, &root)?;
+    let helper_source = fs::canonicalize(params.helper_source)
+        .map_err(|_| "Не удалось определить путь helper".to_string())?;
+    if !helper_source.is_file()
+        || helper_source
+            .extension()
+            .is_none_or(|ext| !ext.eq_ignore_ascii_case("exe"))
+    {
+        return Err("Helper обновления не является EXE".into());
+    }
+    let root = params.updater_root;
+    let source = installer_source_within_root(params.download, root)?;
     let nonce = format!("{:016x}", rand::random::<u64>());
     let job = root.join(format!("job-{nonce}"));
     let helper_dir = job.join("helper");
     fs::create_dir_all(&helper_dir)
         .map_err(|_| "Не удалось подготовить каталог helper".to_string())?;
     let helper = helper_dir.join("radrust-updater-helper.exe");
-    fs::copy(&target, &helper).map_err(|_| "Не удалось скопировать helper".to_string())?;
+    fs::copy(&helper_source, &helper).map_err(|_| "Не удалось скопировать helper".to_string())?;
     let ready = job.join("ready");
     let mut command = std::process::Command::new(&helper);
     command
         .arg("--apply-update")
         .arg("--parent-pid")
-        .arg(std::process::id().to_string())
+        .arg(params.parent_pid.to_string())
         .arg("--source")
         .arg(&source)
         .arg("--target")
         .arg(&target)
         .arg("--sha256")
-        .arg(expected_sha256)
+        .arg(params.expected_sha256)
         .arg("--nonce")
         .arg(&nonce)
         .arg("--ready-file")
         .arg(&ready);
+    if let Some(local_appdata) = params.helper_local_appdata {
+        command.env("LOCALAPPDATA", local_appdata);
+    }
     use std::os::windows::process::CommandExt;
     command
         .creation_flags(0x08000000)
@@ -491,10 +525,15 @@ pub fn launch_installer(download: &Path, expected_sha256: &str) -> Result<(), St
     let mut child = command
         .spawn()
         .map_err(|_| "Не удалось запустить helper обновления".to_string())?;
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + params.ready_timeout;
     while Instant::now() < deadline {
         if ready.is_file() {
-            return Ok(());
+            return Ok(LaunchHandle {
+                helper: child,
+                job_dir: job,
+                ready,
+                nonce,
+            });
         }
         if let Ok(Some(status)) = child.try_wait() {
             return Err(format!(
@@ -505,7 +544,26 @@ pub fn launch_installer(download: &Path, expected_sha256: &str) -> Result<(), St
         std::thread::sleep(Duration::from_millis(25));
     }
     let _ = child.kill();
+    let _ = child.wait();
     Err("Helper обновления не подтвердил готовность. Исходный EXE не изменён.".into())
+}
+
+pub fn launch_installer(download: &Path, expected_sha256: &str) -> Result<(), String> {
+    let target =
+        std::env::current_exe().map_err(|_| "Не удалось определить путь программы".to_string())?;
+    let root = updater_root();
+    let handle = launch_installer_at(LaunchParams {
+        download,
+        expected_sha256,
+        updater_root: &root,
+        target: &target,
+        helper_source: &target,
+        parent_pid: std::process::id(),
+        helper_local_appdata: None,
+        ready_timeout: Duration::from_secs(10),
+    })?;
+    drop(handle);
+    Ok(())
 }
 
 fn wait_for_parent(pid: u32, timeout_ms: u32) -> bool {
@@ -541,10 +599,15 @@ fn sha256_file(path: &Path) -> Result<String, String> {
 
 pub fn run_helper_cli() -> i32 {
     let args: Vec<String> = std::env::args().collect();
+    let no_error_dialog = args.iter().any(|arg| arg == "--no-error-dialog");
     match helper_run(&args[1..]) {
         Ok(()) => 0,
         Err(error) => {
-            show_helper_error(&error);
+            if no_error_dialog {
+                eprintln!("{error}");
+            } else {
+                show_helper_error(&error);
+            }
             1
         }
     }
@@ -556,7 +619,33 @@ fn helper_arg<'a>(args: &'a [String], key: &str) -> Option<&'a str> {
         .map(|pair| pair[1].as_str())
 }
 
+const HELPER_PARENT_TIMEOUT_MS: u32 = 30_000;
+const HELPER_CONFIRM_LAUNCH: Duration = Duration::from_millis(2500);
+
+#[derive(Debug, Clone, Copy)]
+struct HelperTimeouts {
+    parent_wait_ms: u32,
+    confirm_launch: Duration,
+}
+
+impl Default for HelperTimeouts {
+    fn default() -> Self {
+        Self {
+            parent_wait_ms: HELPER_PARENT_TIMEOUT_MS,
+            confirm_launch: HELPER_CONFIRM_LAUNCH,
+        }
+    }
+}
+
 fn helper_run(args: &[String]) -> Result<(), String> {
+    helper_run_with(&updater_root(), args, HelperTimeouts::default())
+}
+
+fn helper_run_with(
+    raw_root: &Path,
+    args: &[String],
+    timeouts: HelperTimeouts,
+) -> Result<(), String> {
     let parent: u32 = helper_arg(args, "--parent-pid")
         .ok_or("helper: нет parent-pid")?
         .parse()
@@ -585,7 +674,7 @@ fn helper_run(args: &[String]) -> Result<(), String> {
     if !valid_sha(&expected) || nonce.len() != 16 || !nonce.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("helper: некорректные параметры транзакции".into());
     }
-    let root = fs::canonicalize(updater_root()).map_err(|_| "helper: updater root недоступен")?;
+    let root = fs::canonicalize(raw_root).map_err(|_| "helper: updater root недоступен")?;
     if !source.starts_with(&root) || !ready.starts_with(&root) {
         return Err("helper: источник вне updater".into());
     }
@@ -618,7 +707,7 @@ fn helper_run(args: &[String]) -> Result<(), String> {
         })?;
     fs::write(&ready, format!("{}", std::process::id()))
         .map_err(|_| "helper: не удалось подтвердить готовность")?;
-    if !wait_for_parent(parent, 30_000) {
+    if !wait_for_parent(parent, timeouts.parent_wait_ms) {
         let _ = fs::remove_file(&stage);
         let _ = fs::remove_file(&ready);
         return Err("helper: родительский процесс не завершился вовремя".into());
@@ -653,7 +742,7 @@ fn helper_run(args: &[String]) -> Result<(), String> {
         .current_dir(parent_dir)
         .spawn()
     {
-        let deadline = Instant::now() + Duration::from_millis(2500);
+        let deadline = Instant::now() + timeouts.confirm_launch;
         loop {
             match child.try_wait() {
                 Ok(None) if Instant::now() < deadline => {
@@ -698,6 +787,87 @@ mod tests {
         bytes[152..154].copy_from_slice(&0x20bu16.to_le_bytes());
         bytes[220..222].copy_from_slice(&2u16.to_le_bytes());
         bytes
+    }
+    fn runnable_pe(code: &[u8], marker: u8) -> Vec<u8> {
+        const PE_OFFSET: usize = 0x80;
+        const OPTIONAL_SIZE: usize = 0xf0;
+        const HEADERS_SIZE: usize = 0x200;
+        const RAW_SIZE: usize = 0x200;
+        let opt = PE_OFFSET + 24;
+        let section = opt + OPTIONAL_SIZE;
+        let mut bytes = vec![0u8; HEADERS_SIZE + RAW_SIZE];
+        bytes[0..2].copy_from_slice(b"MZ");
+        bytes[0x3c..0x40].copy_from_slice(&(PE_OFFSET as u32).to_le_bytes());
+        bytes[PE_OFFSET..PE_OFFSET + 4].copy_from_slice(b"PE\0\0");
+        bytes[PE_OFFSET + 4..PE_OFFSET + 6].copy_from_slice(&0x8664u16.to_le_bytes());
+        bytes[PE_OFFSET + 6..PE_OFFSET + 8].copy_from_slice(&1u16.to_le_bytes());
+        bytes[PE_OFFSET + 20..PE_OFFSET + 22]
+            .copy_from_slice(&(OPTIONAL_SIZE as u16).to_le_bytes());
+        bytes[PE_OFFSET + 22..PE_OFFSET + 24].copy_from_slice(&0x0022u16.to_le_bytes());
+        bytes[opt..opt + 2].copy_from_slice(&0x20bu16.to_le_bytes());
+        bytes[opt + 4..opt + 8].copy_from_slice(&(RAW_SIZE as u32).to_le_bytes());
+        bytes[opt + 16..opt + 20].copy_from_slice(&0x1000u32.to_le_bytes());
+        bytes[opt + 20..opt + 24].copy_from_slice(&0x1000u32.to_le_bytes());
+        bytes[opt + 24..opt + 32].copy_from_slice(&0x1_4000_0000u64.to_le_bytes());
+        bytes[opt + 32..opt + 36].copy_from_slice(&0x1000u32.to_le_bytes());
+        bytes[opt + 36..opt + 40].copy_from_slice(&0x200u32.to_le_bytes());
+        bytes[opt + 40..opt + 42].copy_from_slice(&6u16.to_le_bytes());
+        bytes[opt + 48..opt + 50].copy_from_slice(&6u16.to_le_bytes());
+        bytes[opt + 56..opt + 60].copy_from_slice(&0x2000u32.to_le_bytes());
+        bytes[opt + 60..opt + 64].copy_from_slice(&(HEADERS_SIZE as u32).to_le_bytes());
+        bytes[opt + 68..opt + 70].copy_from_slice(&2u16.to_le_bytes());
+        bytes[opt + 72..opt + 80].copy_from_slice(&0x10_0000u64.to_le_bytes());
+        bytes[opt + 80..opt + 88].copy_from_slice(&0x1000u64.to_le_bytes());
+        bytes[opt + 88..opt + 96].copy_from_slice(&0x10_0000u64.to_le_bytes());
+        bytes[opt + 96..opt + 104].copy_from_slice(&0x1000u64.to_le_bytes());
+        bytes[opt + 108..opt + 112].copy_from_slice(&16u32.to_le_bytes());
+        bytes[section..section + 5].copy_from_slice(b".text");
+        bytes[section + 8..section + 12].copy_from_slice(&(RAW_SIZE as u32).to_le_bytes());
+        bytes[section + 12..section + 16].copy_from_slice(&0x1000u32.to_le_bytes());
+        bytes[section + 16..section + 20].copy_from_slice(&(RAW_SIZE as u32).to_le_bytes());
+        bytes[section + 20..section + 24].copy_from_slice(&(HEADERS_SIZE as u32).to_le_bytes());
+        bytes[section + 36..section + 40].copy_from_slice(&0x6000_0020u32.to_le_bytes());
+        bytes[HEADERS_SIZE..HEADERS_SIZE + code.len()].copy_from_slice(code);
+        bytes[HEADERS_SIZE + 0x100] = marker;
+        bytes
+    }
+    fn live_fixture(marker: u8) -> Vec<u8> {
+        runnable_pe(&[0xf3, 0x90, 0xeb, 0xfc], marker)
+    }
+    fn exit_fixture(marker: u8) -> Vec<u8> {
+        runnable_pe(&[0x31, 0xc0, 0xc3], marker)
+    }
+    fn unit_test_base(label: &str) -> PathBuf {
+        let base = PathBuf::from("target").join("tmp").join(format!(
+            "radrust-updater-{label}-{:016x}",
+            rand::random::<u64>()
+        ));
+        fs::create_dir_all(&base).unwrap();
+        base
+    }
+    fn helper_args_for_test(
+        parent: u32,
+        source: &Path,
+        target: &Path,
+        sha: &str,
+        nonce: &str,
+        ready: &Path,
+    ) -> Vec<String> {
+        vec![
+            "--apply-update".into(),
+            "--parent-pid".into(),
+            parent.to_string(),
+            "--source".into(),
+            source.to_string_lossy().into_owned(),
+            "--target".into(),
+            target.to_string_lossy().into_owned(),
+            "--sha256".into(),
+            sha.into(),
+            "--nonce".into(),
+            nonce.into(),
+            "--ready-file".into(),
+            ready.to_string_lossy().into_owned(),
+        ]
     }
     fn release(tag: &str, bytes: &[u8]) -> Vec<u8> {
         let ver = &tag[1..];
@@ -885,6 +1055,143 @@ mod tests {
             installer_source_within_root(&outside, &root).unwrap_err(),
             "Источник обновления вне каталога updater"
         );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn helper_parent_timeout_removes_stage_and_leaves_target_untouched() {
+        let base = unit_test_base("parent-timeout");
+        let root = base.join("updater");
+        fs::create_dir_all(&root).unwrap();
+        let install_dir = base.join("install");
+        fs::create_dir_all(&install_dir).unwrap();
+        let target = install_dir.join("radrust-test.exe");
+        let old_bytes = live_fixture(0x01);
+        fs::write(&target, &old_bytes).unwrap();
+
+        let new_bytes = live_fixture(0x02);
+        let sha = hex_lower(&Sha256::digest(&new_bytes));
+        let source = root.join("update").join("radrust.exe.download");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, &new_bytes).unwrap();
+        let nonce = "0123456789abcdef";
+        let ready = root.join(format!("job-{nonce}")).join("ready");
+        fs::create_dir_all(ready.parent().unwrap()).unwrap();
+
+        let parent_exe = base.join("parent.exe");
+        fs::write(&parent_exe, live_fixture(0x03)).unwrap();
+        let mut parent = std::process::Command::new(&parent_exe)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(parent.try_wait().unwrap().is_none());
+
+        let args = helper_args_for_test(parent.id(), &source, &target, &sha, nonce, &ready);
+        let error = helper_run_with(
+            &root,
+            &args,
+            HelperTimeouts {
+                parent_wait_ms: 100,
+                confirm_launch: Duration::from_millis(100),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error, "helper: родительский процесс не завершился вовремя");
+        assert_eq!(fs::read(&target).unwrap(), old_bytes);
+        assert!(!install_dir
+            .join(format!(".radrust-update-{nonce}.exe"))
+            .exists());
+        assert!(!install_dir
+            .join(format!(".radrust-backup-{nonce}.exe"))
+            .exists());
+        assert!(!ready.exists());
+        assert!(parent.try_wait().unwrap().is_none());
+
+        let _ = parent.kill();
+        let _ = parent.wait();
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn launch_times_out_when_helper_never_confirms_ready() {
+        let base = unit_test_base("launch-timeout");
+        let root = base.join("updater");
+        fs::create_dir_all(&root).unwrap();
+        let install_dir = base.join("install");
+        fs::create_dir_all(&install_dir).unwrap();
+        let target = install_dir.join("radrust-test.exe");
+        let old_bytes = live_fixture(0x10);
+        fs::write(&target, &old_bytes).unwrap();
+
+        let new_bytes = live_fixture(0x11);
+        let sha = hex_lower(&Sha256::digest(&new_bytes));
+        let source = root.join("download").join("radrust.exe.download");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, &new_bytes).unwrap();
+        let helper_source = base.join("helper-live.exe");
+        fs::write(&helper_source, live_fixture(0x12)).unwrap();
+
+        let error = launch_installer_at(LaunchParams {
+            download: &source,
+            expected_sha256: &sha,
+            updater_root: &root,
+            target: &target,
+            helper_source: &helper_source,
+            parent_pid: std::process::id(),
+            helper_local_appdata: Some(&base),
+            ready_timeout: Duration::from_millis(150),
+        })
+        .err()
+        .expect("helper must time out");
+        assert_eq!(
+            error,
+            "Helper обновления не подтвердил готовность. Исходный EXE не изменён."
+        );
+        assert_eq!(fs::read(&target).unwrap(), old_bytes);
+        assert!(
+            fs::remove_dir_all(&base).is_ok(),
+            "timed-out helper process or files must be cleaned up"
+        );
+    }
+
+    #[test]
+    fn launch_reports_helper_exit_before_ready() {
+        let base = unit_test_base("helper-early-exit");
+        let root = base.join("updater");
+        fs::create_dir_all(&root).unwrap();
+        let install_dir = base.join("install");
+        fs::create_dir_all(&install_dir).unwrap();
+        let target = install_dir.join("radrust-test.exe");
+        let old_bytes = live_fixture(0x20);
+        fs::write(&target, &old_bytes).unwrap();
+
+        let new_bytes = live_fixture(0x21);
+        let sha = hex_lower(&Sha256::digest(&new_bytes));
+        let source = root.join("download").join("radrust.exe.download");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, &new_bytes).unwrap();
+        let helper_source = base.join("helper-exit.exe");
+        fs::write(&helper_source, exit_fixture(0x22)).unwrap();
+
+        let error = launch_installer_at(LaunchParams {
+            download: &source,
+            expected_sha256: &sha,
+            updater_root: &root,
+            target: &target,
+            helper_source: &helper_source,
+            parent_pid: std::process::id(),
+            helper_local_appdata: Some(&base),
+            ready_timeout: Duration::from_secs(5),
+        })
+        .err()
+        .expect("helper must fail before ready");
+        assert!(
+            error.starts_with("Helper обновления завершился до установки"),
+            "unexpected error: {error}"
+        );
+        assert_eq!(fs::read(&target).unwrap(), old_bytes);
         let _ = fs::remove_dir_all(&base);
     }
 }
