@@ -46,4 +46,17 @@ mod theme_tests {
         }
         assert!(contrast(TEXT_SECONDARY, AVATAR_BG) >= 4.5, "avatar initials must stay readable");
     }
+
+    #[test]
+    fn approved_icon_slots_match_the_penpot_contract() {
+        assert_eq!((TITLEBAR_MARK_SIZE, TITLEBAR_BOLT_SIZE, TITLEBAR_CONTROL_SIZE), (28.0, 18.0, 16.0));
+        assert_eq!((PROFILE_POWER_SIZE, WARNING_INFO_SIZE), (16.0, 15.0));
+        assert_eq!((TOOL_ICON_SIZE, ROOM_ICON_SIZE), (16.0, 16.0));
+        assert_eq!((PARTICIPANT_COPY_SIZE, PARTICIPANT_MORE_SIZE), (14.0, 16.0));
+        assert_eq!((HEALTH_ICON_SIZE, MOTION_ICON_SIZE, FILTER_CHEVRON_SIZE), (14.0, 16.0, 12.0));
+        assert_eq!((MODAL_CHECK_CIRCLE_SIZE, MODAL_CHECK_SIZE), (26.0, 16.0));
+        assert_eq!((UPDATER_ORBIT_SIZE, UPDATER_SHIELD_SIZE), (32.0, 18.0));
+        assert_eq!((UPDATER_STATUS_CHECK_SIZE, UPDATER_WARNING_INFO_SIZE), (16.0, 14.0));
+        assert_eq!(HUB_BOLT_SIZE, 28.0);
+    }
 }

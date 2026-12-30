@@ -706,6 +706,31 @@ impl GuiBackend {
     pub fn send(&self, command: BackendCmd) {
         let _ = self.tx.send(command);
     }
+
+    /// Cheapest cloneable handle for secondary viewports (e.g. topology windows).
+    pub fn handle(&self) -> GuiBackendHandle {
+        GuiBackendHandle {
+            shared: self.shared.clone(),
+            tx: self.tx.clone(),
+        }
+    }
+}
+
+/// Cloneable backend access without ownership of the GUI runtime thread.
+#[derive(Clone)]
+pub struct GuiBackendHandle {
+    shared: GuiShared,
+    tx: mpsc::UnboundedSender<BackendCmd>,
+}
+
+impl GuiBackendHandle {
+    pub fn model(&self) -> GuiModel {
+        self.shared.get()
+    }
+
+    pub fn send(&self, command: BackendCmd) {
+        let _ = self.tx.send(command);
+    }
 }
 
 impl Drop for GuiBackend {

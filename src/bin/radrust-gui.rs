@@ -8,17 +8,19 @@
 
 use std::collections::HashSet;
 use std::ffi::c_void;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, CursorIcon, FontData, FontDefinitions, FontFamily,
     FontId, Frame, Id, Layout, Margin, Order, Painter, Pos2, Rect, Response, RichText, ScrollArea,
-    Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, Vec2, ViewportCommand,
+    Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, Vec2, ViewportBuilder, ViewportCommand,
+    ViewportId,
 };
 use radrust::client::{normalize_room_address, DEFAULT_HUB_PORT};
 use radrust::diagnostics::{DiagnosticKind, DiagnosticPhase, DiagnosticRoute, PeerDiagnostic};
-use radrust::gui_backend::{BackendCmd, GuiBackend, GuiModel, SavedNetwork};
+use radrust::gui_backend::{BackendCmd, GuiBackend, GuiBackendHandle, GuiModel, SavedNetwork};
 use radrust::health::{
     evaluate_health, evaluate_port, listener_label, port_positive, Finding, HealthFilter,
     HealthSeverity, LocalDiagnostic, TcpProbeOutcome,
@@ -64,7 +66,6 @@ enum Screen {
         stage: DeleteStage,
         return_to: DeleteReturn,
     },
-    Topology(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -89,7 +90,6 @@ struct PeerPanelState {
 struct AddForm {
     address: String,
     display_name: String,
-    use_tun: bool,
     error: Option<String>,
 }
 
@@ -164,16 +164,16 @@ fn rtt_text(ms: u32) -> String {
 
 struct RadRustApp {
     backend: GuiBackend,
+    backend_handle: GuiBackendHandle,
     model: GuiModel,
     screen: Screen,
     add: Option<AddForm>,
     settings_name: String,
-    settings_use_tun: bool,
     settings_error: Option<String>,
     settings_saved: bool,
     toast: Option<Toast>,
     copy_feedback: Option<CopyFeedback>,
-    topology_ui: Option<TopologyUi>,
+    topology_windows: Vec<TopologyWindow>,
     expanded_room: Option<String>,
     room_order: Vec<String>,
     known_rooms: HashSet<String>,
@@ -209,19 +209,20 @@ impl RadRustApp {
         ordered.sort_by_key(|n| std::cmp::Reverse(n.last_used_ms));
         let room_order: Vec<String> = ordered.iter().map(|n| n.id.clone()).collect();
         let initial_expanded = room_order.first().cloned();
+        let backend_handle = backend.handle();
         #[allow(unused_mut)]
         let mut app = Self {
             backend,
+            backend_handle,
             model,
             screen: Screen::Main,
             add: None,
             settings_name: String::new(),
-            settings_use_tun: false,
             settings_error: None,
             settings_saved: false,
             toast: None,
             copy_feedback: None,
-            topology_ui: None,
+            topology_windows: Vec::new(),
             expanded_room: initial_expanded,
             room_order,
             known_rooms,
@@ -317,7 +318,6 @@ impl RadRustApp {
         self.add = Some(AddForm {
             address: String::new(),
             display_name: self.model.store.display_name.clone(),
-            use_tun: self.model.store.use_tun && self.model.can_wintun,
             error: None,
         });
         self.screen = Screen::Add;
@@ -327,14 +327,13 @@ impl RadRustApp {
     fn open_settings(&mut self) {
         self.close_menus();
         self.settings_name = self.model.store.display_name.clone();
-        self.settings_use_tun = self.model.store.use_tun && self.model.can_wintun;
         self.settings_error = None;
         self.settings_saved = false;
         self.screen = Screen::Settings;
         self.focus_input_pending = true;
     }
 
-    fn sync_model(&mut self, ctx: &egui::Context) {
+    fn sync_model(&mut self) {
         self.model = self.backend.model();
         let current_ids: HashSet<String> = self
             .model
@@ -383,18 +382,20 @@ impl RadRustApp {
             {
                 *stage = DeleteStage::Done;
             }
-            Screen::Topology(id) if !current_ids.contains(id) => {
-                if let Some(ui) = self.topology_ui.take() {
-                    self.backend.send(BackendCmd::WatchTopology {
-                        id: ui.room_id,
-                        enabled: false,
-                    });
-                }
-                self.screen = Screen::Main;
-                apply_window_mode(ctx, WindowMode::Narrow);
-            }
             _ => {}
         }
+        let mut kept = Vec::with_capacity(self.topology_windows.len());
+        for window in self.topology_windows.drain(..) {
+            if current_ids.contains(&window.room_id) {
+                kept.push(window);
+            } else {
+                self.backend.send(BackendCmd::WatchTopology {
+                    id: window.room_id,
+                    enabled: false,
+                });
+            }
+        }
+        self.topology_windows = kept;
         self.known_rooms = current_ids;
     }
 
@@ -436,16 +437,11 @@ impl RadRustApp {
         }
     }
 
-    fn use_tun(&self) -> bool {
-        self.model.store.use_tun && self.model.can_wintun
-    }
-
     fn handle_escape(&mut self, ctx: &egui::Context) {
         if !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             return;
         }
         match self.screen.clone() {
-            Screen::Topology(_) => self.close_topology(ctx),
             Screen::Add => {
                 self.add = None;
                 self.screen = Screen::Main;
@@ -543,7 +539,17 @@ impl RadRustApp {
     fn debug_automation(&mut self) {
         let env = |key: &str| std::env::var(key).ok();
         match env("RADRUST_GUI_DEBUG_OPEN").as_deref() {
-            Some("add") | Some("join") | Some("create") => self.open_add(),
+            Some("add") | Some("join") | Some("create") => {
+                self.open_add();
+                if let Some(form) = self.add.as_mut() {
+                    if let Ok(address) = std::env::var("RADRUST_GUI_DEBUG_ADD_ADDRESS") {
+                        form.address = address;
+                    }
+                    if let Ok(name) = std::env::var("RADRUST_GUI_DEBUG_ADD_NAME") {
+                        form.display_name = name;
+                    }
+                }
+            }
             Some("settings") => self.open_settings(),
             Some("about") => self.screen = Screen::About,
             Some("licenses") | Some("license") => self.screen = Screen::WintunLicense,
@@ -572,25 +578,35 @@ impl RadRustApp {
             }
         }
         if env("RADRUST_GUI_DEBUG_CONNECT_ALL").as_deref() == Some("1") {
-            self.backend.send(BackendCmd::ConnectAll { use_tun: false });
+            self.backend.send(BackendCmd::ConnectAll {
+                use_tun: self.model.can_wintun,
+            });
         }
     }
 
     #[cfg(debug_assertions)]
     fn debug_topology_hook(&mut self, ctx: &egui::Context) {
-        if self.topology_ui.is_some() {
-            if matches!(self.screen, Screen::Topology(_)) {
-                if let Some(ms) = std::env::var("RADRUST_GUI_DEBUG_TOPOLOGY_CLOSE_MS")
+        if !self.topology_windows.is_empty() {
+            if let Some(ms) = std::env::var("RADRUST_GUI_DEBUG_TOPOLOGY_CLOSE_MS")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+            {
+                let delay = std::env::var("RADRUST_GUI_DEBUG_TOPOLOGY_DELAY_MS")
                     .ok()
                     .and_then(|v| v.parse::<u64>().ok())
+                    .unwrap_or(3000);
+                if ms > 0
+                    && !self.debug_topology_closed
+                    && self.debug_started.elapsed() >= Duration::from_millis(delay + ms)
                 {
-                    let delay = std::env::var("RADRUST_GUI_DEBUG_TOPOLOGY_DELAY_MS")
-                        .ok()
-                        .and_then(|v| v.parse::<u64>().ok())
-                        .unwrap_or(3000);
-                    if ms > 0 && self.debug_started.elapsed() >= Duration::from_millis(delay + ms) {
-                        self.debug_topology_closed = true;
-                        self.close_topology(ctx);
+                    self.debug_topology_closed = true;
+                    let ids: Vec<ViewportId> = self
+                        .topology_windows
+                        .iter()
+                        .map(|window| window.viewport_id)
+                        .collect();
+                    for id in ids {
+                        ctx.send_viewport_cmd_to(id, ViewportCommand::Close);
                     }
                 }
             }
@@ -660,6 +676,18 @@ impl RadRustApp {
         {
             if let Some(network) = self.model.store.networks.first() {
                 self.screen = Screen::RoomInfo(network.id.clone());
+            }
+        }
+        if self.screen == Screen::Main
+            && std::env::var("RADRUST_GUI_DEBUG_OPEN").as_deref() == Ok("forget")
+        {
+            if let Some(network) = self.model.store.networks.first() {
+                self.screen = Screen::DeleteRoom {
+                    room_id: network.id.clone(),
+                    name: network.name.clone(),
+                    stage: DeleteStage::Confirm,
+                    return_to: DeleteReturn::Main,
+                };
             }
         }
         if self.screen == Screen::Main {
@@ -762,7 +790,7 @@ impl RadRustApp {
 
 impl eframe::App for RadRustApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.sync_model(ctx);
+        self.sync_model();
         #[cfg(debug_assertions)]
         {
             self.debug_tick();
@@ -781,9 +809,8 @@ impl eframe::App for RadRustApp {
         ctx.request_repaint_after(Duration::from_millis(100));
         self.close_menus_if_click_outside(ctx);
         self.handle_escape(ctx);
-        paint_roster_titlebar(ctx);
+        paint_roster_titlebar(ctx, None);
         match self.screen.clone() {
-            Screen::Topology(_) => self.render_topology(ctx),
             Screen::Add
             | Screen::RoomInfo(_)
             | Screen::Settings
@@ -799,6 +826,7 @@ impl eframe::App for RadRustApp {
                 self.render_main(ctx);
             }
         }
+        self.sync_topology_windows(ctx);
         self.render_toast(ctx);
     }
 }
@@ -824,6 +852,14 @@ fn show_startup_error(message: &str) {
     }
 }
 
+fn radrust_icon() -> Arc<egui::IconData> {
+    Arc::new(egui::IconData {
+        rgba: include_bytes!("../../assets/radrust-icon-64.rgba").to_vec(),
+        width: 64,
+        height: 64,
+    })
+}
+
 fn main() -> eframe::Result<()> {
     if radrust::updater::is_helper_invocation() {
         std::process::exit(radrust::updater::run_helper_cli());
@@ -831,11 +867,7 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("RadRust VPN")
-            .with_icon(std::sync::Arc::new(egui::IconData {
-                rgba: include_bytes!("../../assets/radrust-icon-64.rgba").to_vec(),
-                width: 64,
-                height: 64,
-            }))
+            .with_icon(radrust_icon())
             .with_inner_size([WINDOW_W, WINDOW_H])
             .with_min_inner_size([WINDOW_W, WINDOW_H])
             .with_resizable(false)

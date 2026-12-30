@@ -64,15 +64,53 @@ fn roster_fact_row(ui: &mut Ui, label: &str, value: &str, value_color: Color32, 
     ui.add_space(4.0);
 }
 
-impl RadRustApp {
-    fn wintun_unavailable_reason(&self) -> &'static str {
-        if !self.model.elevated {
-            "GUI запущено без прав администратора. Сейчас доступны участники без IP-трафика. Для полноценного VPN закройте окно и запустите EXE от имени администратора."
-        } else {
-            "wintun.dll не найден рядом с EXE: сейчас доступны участники без IP-трафика."
-        }
-    }
+/// Non-interactive Wintun status block (CB-004). It never consumes clicks or
+/// keyboard focus; Wintun is enabled automatically when the process can use it.
+fn paint_wintun_notice(ui: &mut Ui, notice: &WintunNotice) {
+    Frame::new()
+        .fill(SURFACE_INPUT)
+        .stroke(Stroke::new(1.0_f32, HAIRLINE))
+        .corner_radius(CornerRadius::same(RADIUS_MEDIUM))
+        .inner_margin(Margin::symmetric(12, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                match notice.kind {
+                    WintunNoticeKind::Warning => {
+                        paint_roster_severity(
+                            ui.painter(),
+                            icon_rect.center(),
+                            16.0,
+                            RosterSeverity::Warning,
+                            SURFACE_INPUT,
+                        );
+                    }
+                    WintunNoticeKind::Auto => {
+                        paint_roster_icon(
+                            ui.painter(),
+                            icon_rect.center(),
+                            16.0,
+                            RosterIcon::Shield,
+                            TEXT_SECONDARY,
+                        );
+                    }
+                }
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    let title_color = match notice.kind {
+                        WintunNoticeKind::Warning => WARNING,
+                        WintunNoticeKind::Auto => TEXT_PRIMARY,
+                    };
+                    ui.add(egui::Label::new(label_medium(notice.title, 11.5, title_color)).wrap());
+                    ui.add(egui::Label::new(label_regular(&notice.body, 10.5, TEXT_MUTED)).wrap());
+                });
+            });
+        });
+}
 
+impl RadRustApp {
     fn page_panel(ctx: &egui::Context, body: impl FnOnce(&mut Ui)) {
         egui::CentralPanel::default()
             .frame(Frame::new().fill(SURFACE).inner_margin(Margin { left: 14, right: 14, top: 10, bottom: 14 }))
@@ -103,7 +141,6 @@ impl RadRustApp {
         let mut submit = false;
         let original_address = form.address.clone();
         let original_name = form.display_name.clone();
-        let original_tun = form.use_tun;
         Self::page_panel(ctx, |ui| {
             if roster_page_header(ui, "Добавить сеть") { back = true; }
             ui.add(egui::Label::new(label_regular("Введите IP или домен CLI-сервера radrust-hub", 12.0, TEXT_SECONDARY)).wrap());
@@ -138,23 +175,12 @@ impl RadRustApp {
             ui.add_space(4.0);
             ui.add(egui::Label::new(label_regular("Имя увидят участники комнаты. Его можно изменить в настройках.", 10.5, TEXT_MUTED)).wrap());
             ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 3.0;
-                    ui.label(label_medium("Использовать Wintun для новых подключений", 11.5, TEXT_PRIMARY));
-                    if self.model.can_wintun {
-                        ui.add(egui::Label::new(label_regular("Включено: полноценный виртуальный LAN. Выключено: только участники без IP-трафика.", 10.5, TEXT_MUTED)).wrap());
-                    } else {
-                        ui.add(egui::Label::new(label_regular(self.wintun_unavailable_reason(), 10.5, TEXT_MUTED)).wrap());
-                    }
-                });
-                ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
-                    let mut tun = form.use_tun && self.model.can_wintun;
-                    roster_switch(ui, &mut tun, self.model.can_wintun);
-                    if self.model.can_wintun { form.use_tun = tun; }
-                });
-            });
+            let notice = wintun_page_notice(
+                self.model.can_wintun,
+                self.model.elevated,
+                false,
+            );
+            paint_wintun_notice(ui, &notice);
             if let Some(error) = &form.error {
                 ui.add_space(8.0);
                 roster_message(ui, error, RosterMessageKind::Error);
@@ -169,7 +195,7 @@ impl RadRustApp {
                 if roster_button_clicked(ui, width, 34.0, "Добавить и войти", RosterButtonKind::Primary, true) { submit = true; }
             });
         });
-        let changed = form.address != original_address || form.display_name != original_name || form.use_tun != original_tun;
+        let changed = form.address != original_address || form.display_name != original_name;
         if changed { form.error = None; }
         if back || cancel {
             self.add = None;
@@ -193,7 +219,7 @@ impl RadRustApp {
                 self.backend.send(BackendCmd::AddNetwork {
                     display_name: display,
                     address,
-                    use_tun: form.use_tun && self.model.can_wintun,
+                    use_tun: self.model.can_wintun,
                 });
                 self.add = None;
                 self.screen = Screen::Main;
@@ -218,7 +244,6 @@ impl RadRustApp {
         let active_rooms = snapshots.len();
         let total_rooms = networks.len();
         let can_wintun = self.model.can_wintun;
-        let use_tun = self.use_tun();
         Self::page_panel(ctx, |ui| {
             if roster_page_header(ui, "Сведения о комнате") { back = true; }
             if networks.len() > 1 {
@@ -306,7 +331,7 @@ impl RadRustApp {
                     }
                     if let Some(s) = &snap {
                         if !s.tun.requested {
-                            roster_message(ui, "В этой комнате Wintun не активен: доступны только участники без IP-трафика. Виртуальный адаптер получает первая подключённая комната (или Wintun выключен в настройках / нет прав администратора).", RosterMessageKind::Info);
+                            roster_message(ui, "В этой комнате Wintun не активен: доступны только участники без IP-трафика. Виртуальный адаптер получает первая подключённая комната (или нет прав администратора).", RosterMessageKind::Info);
                             ui.add_space(6.0);
                         }
                         if let Some(error) = s.last_error.as_deref() {
@@ -316,7 +341,7 @@ impl RadRustApp {
                     }
                     if !can_wintun {
                         ui.add_space(2.0);
-                        roster_message(ui, if use_tun { "Wintun недоступен в текущем запуске." } else { "Wintun недоступен в текущем запуске: доступны только участники без IP-трафика." }, RosterMessageKind::Info);
+                        roster_message(ui, "Wintun недоступен в текущем запуске: доступны только участники без IP-трафика.", RosterMessageKind::Info);
                     }
                 });
             roster_scroll_focus_ring(ui, scroll.id, scroll.inner_rect);
@@ -354,12 +379,10 @@ impl RadRustApp {
 
     fn render_settings_page(&mut self, ctx: &egui::Context) {
         let mut name = self.settings_name.clone();
-        let mut tun = self.settings_use_tun;
         let mut back = false;
         let mut save = false;
         let mut open_about = false;
         let original_name = name.clone();
-        let original_tun = tun;
         Self::page_panel(ctx, |ui| {
             if roster_page_header(ui, "Настройки") { back = true; }
             roster_field_label(ui, "Имя в сети");
@@ -372,25 +395,14 @@ impl RadRustApp {
             ui.add_space(4.0);
             ui.add(egui::Label::new(label_regular("Применяется к новым подключениям. Уже открытые комнаты сохраняют имя до переподключения.", 10.5, TEXT_MUTED)).wrap());
             ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 3.0;
-                    ui.label(label_medium("Использовать Wintun для новых подключений", 11.5, TEXT_PRIMARY));
-                    if self.model.can_wintun {
-                        ui.add(egui::Label::new(label_regular("Включено: полноценный виртуальный LAN. Выключено: только участники без IP-трафика.", 10.5, TEXT_MUTED)).wrap());
-                    } else {
-                        ui.add(egui::Label::new(label_regular(self.wintun_unavailable_reason(), 10.5, TEXT_MUTED)).wrap());
-                    }
-                });
-                ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
-                    let mut value = tun && self.model.can_wintun;
-                    roster_switch(ui, &mut value, self.model.can_wintun);
-                    if self.model.can_wintun { tun = value; }
-                });
-            });
+            let notice = wintun_page_notice(
+                self.model.can_wintun,
+                self.model.elevated,
+                true,
+            );
+            paint_wintun_notice(ui, &notice);
             ui.add_space(12.0);
-            let changed = name != original_name || tun != original_tun;
+            let changed = name != original_name;
             if let Some(error) = &self.settings_error {
                 roster_message(ui, error, RosterMessageKind::Error);
                 ui.add_space(8.0);
@@ -417,19 +429,21 @@ impl RadRustApp {
                 self.settings_error = Some("Имя в сети не может быть пустым".to_string());
                 self.settings_saved = false;
             } else {
-                self.backend.send(BackendCmd::UpdateSettings { display_name: trimmed, use_tun: tun && self.model.can_wintun });
+                self.backend.send(BackendCmd::UpdateSettings {
+                    display_name: trimmed,
+                    use_tun: self.model.can_wintun,
+                });
                 self.settings_error = None;
                 self.settings_saved = true;
             }
         }
-        let changed = name != original_name || tun != original_tun;
+        let changed = name != original_name;
         if changed && !save {
             self.settings_saved = false;
             self.settings_error = None;
         }
         // Сохраняем введённые значения, чтобы вернуться к ним при ошибке/навигации.
         self.settings_name = name;
-        self.settings_use_tun = tun;
         if open_about {
             self.screen = Screen::About;
             return;
@@ -627,8 +641,18 @@ impl RadRustApp {
                             DeleteStage::Done => {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 8.0;
-                                    let (glyph, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
-                                    paint_roster_severity(ui.painter(), glyph.center(), 18.0, RosterSeverity::Ok, SURFACE_RAISED);
+                                    let (glyph, _) = ui.allocate_exact_size(Vec2::splat(MODAL_CHECK_CIRCLE_SIZE), Sense::hover());
+                                    ui.painter().circle_filled(
+                                        glyph.center(),
+                                        MODAL_CHECK_CIRCLE_SIZE * 0.5,
+                                        with_alpha(SUCCESS, 0.12),
+                                    );
+                                    paint_check_mark(
+                                        ui.painter(),
+                                        glyph.center(),
+                                        MODAL_CHECK_SIZE,
+                                        SUCCESS,
+                                    );
                                     ui.label(label_semi("Комната удалена из списка", 15.5, TEXT_PRIMARY));
                                 });
                                 ui.add_space(6.0);

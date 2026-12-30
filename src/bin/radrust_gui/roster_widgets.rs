@@ -3,11 +3,30 @@
 
 use eframe::egui::Key;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum WindowMode { Narrow, Topology }
-
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum RosterIcon { Plus, Network, Sliders, Back, Motion, Info, Copy, More, Close, Minimize, Power }
+enum RosterIcon { Plus, Network, Sliders, Back, Motion, Info, Copy, More, Close, Minimize, Power, Shield }
+
+// Approved icon metrics from design/penpot (revision 1). Components use these
+// slots/centres instead of ad-hoc drawing sizes.
+const TITLEBAR_MARK_SIZE: f32 = 28.0;
+const TITLEBAR_BOLT_SIZE: f32 = 18.0;
+const TITLEBAR_CONTROL_SIZE: f32 = 16.0;
+const PROFILE_POWER_SIZE: f32 = 16.0;
+const WARNING_INFO_SIZE: f32 = 15.0;
+const TOOL_ICON_SIZE: f32 = 16.0;
+const ROOM_ICON_SIZE: f32 = 16.0;
+const PARTICIPANT_COPY_SIZE: f32 = 14.0;
+const PARTICIPANT_MORE_SIZE: f32 = 16.0;
+const HEALTH_ICON_SIZE: f32 = 14.0;
+const MOTION_ICON_SIZE: f32 = 16.0;
+const FILTER_CHEVRON_SIZE: f32 = 12.0;
+const MODAL_CHECK_CIRCLE_SIZE: f32 = 26.0;
+const MODAL_CHECK_SIZE: f32 = 16.0;
+const UPDATER_ORBIT_SIZE: f32 = 32.0;
+const UPDATER_SHIELD_SIZE: f32 = 18.0;
+const UPDATER_STATUS_CHECK_SIZE: f32 = 16.0;
+const UPDATER_WARNING_INFO_SIZE: f32 = 14.0;
+const HUB_BOLT_SIZE: f32 = 28.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RosterButtonKind { Primary, Ghost, Danger, QuietDanger }
@@ -62,35 +81,6 @@ fn roster_scroll_focus_ring(ui: &Ui, scroll_id: Id, rect: Rect) {
     }
 }
 
-fn apply_window_mode(ctx: &egui::Context, mode: WindowMode) {
-    let target = match mode {
-        WindowMode::Narrow => Vec2::new(WINDOW_W, WINDOW_H),
-        WindowMode::Topology => Vec2::new(TOPOLOGY_W, WINDOW_H),
-    };
-    let vp = ctx.input(|i| i.viewport().clone());
-    let mut new_pos: Option<Pos2> = None;
-    if let Some(outer) = vp.outer_rect {
-        let center = outer.center();
-        let mut pos = Pos2::new(center.x - target.x * 0.5, center.y - target.y * 0.5);
-        if let Some(mon) = vp.monitor_size {
-            let inside_primary = outer.min.x >= -1.0
-                && outer.min.y >= -1.0
-                && outer.max.x <= mon.x + 1.0
-                && outer.max.y <= mon.y + 1.0;
-            if inside_primary {
-                pos.x = pos.x.clamp(0.0, (mon.x - target.x).max(0.0));
-                pos.y = pos.y.clamp(0.0, (mon.y - target.y).max(0.0));
-            }
-        }
-        new_pos = Some(pos);
-    }
-    ctx.send_viewport_cmd(ViewportCommand::InnerSize(target));
-    if let Some(pos) = new_pos {
-        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
-    }
-    ctx.request_repaint();
-}
-
 fn roster_bolt_points(rect: Rect) -> Vec<Vec<Pos2>> {
     let map = |p: (f32, f32)| rect.left_top() + Vec2::new(p.0 * rect.width(), p.1 * rect.height());
     let tris: [[(f32, f32); 3]; 4] = [
@@ -111,7 +101,12 @@ fn paint_roster_brand_mark(painter: &Painter, rect: Rect) {
         Stroke::new(1.0_f32, HAIRLINE),
         StrokeKind::Inside,
     );
-    let inner = rect.shrink(rect.width() * 0.18);
+    let inner_size = if (rect.width() - TITLEBAR_MARK_SIZE).abs() < 0.01 {
+        TITLEBAR_BOLT_SIZE
+    } else {
+        rect.width() * 0.64
+    };
+    let inner = Rect::from_center_size(rect.center(), Vec2::splat(inner_size));
     for pts in roster_bolt_points(inner) {
         painter.add(Shape::convex_polygon(pts, ACCENT_TEXT, Stroke::NONE));
     }
@@ -200,6 +195,27 @@ fn paint_roster_icon(painter: &Painter, center: Pos2, size: f32, icon: RosterIco
             painter.add(Shape::line(pts, stroke));
             line(center + Vec2::new(0.0, -s * 0.38), center + Vec2::new(0.0, s * 0.03));
         }
+        RosterIcon::Shield => {
+            let pts = vec![
+                center + Vec2::new(-0.30 * s, -0.32 * s),
+                center + Vec2::new(0.30 * s, -0.32 * s),
+                center + Vec2::new(0.30 * s, 0.02 * s),
+                center + Vec2::new(0.19 * s, 0.25 * s),
+                center + Vec2::new(0.0, 0.38 * s),
+                center + Vec2::new(-0.19 * s, 0.25 * s),
+                center + Vec2::new(-0.30 * s, 0.02 * s),
+                center + Vec2::new(-0.30 * s, -0.32 * s),
+            ];
+            painter.add(Shape::line(pts, stroke));
+            line(
+                center + Vec2::new(-0.14 * s, 0.0),
+                center + Vec2::new(-0.03 * s, 0.12 * s),
+            );
+            line(
+                center + Vec2::new(-0.03 * s, 0.12 * s),
+                center + Vec2::new(0.17 * s, -0.12 * s),
+            );
+        }
     }
 }
 
@@ -248,10 +264,10 @@ fn paint_roster_severity(painter: &Painter, center: Pos2, size: f32, severity: R
     }
 }
 
-fn paint_roster_titlebar(ctx: &egui::Context) {
+fn paint_roster_titlebar(ctx: &egui::Context, window_title: Option<&str>) {
     egui::TopBottomPanel::top("titlebar")
         .exact_height(TITLEBAR_H)
-        .frame(Frame::new().fill(CANVAS).inner_margin(Margin::symmetric(11, 0)))
+        .frame(Frame::new().fill(CANVAS).inner_margin(Margin::ZERO))
         .show(ctx, |ui| {
             let full = ui.max_rect();
             // Перетаскивание окна не должно быть остановкой Tab-навигации.
@@ -260,18 +276,51 @@ fn paint_roster_titlebar(ctx: &egui::Context) {
                 ctx.send_viewport_cmd(ViewportCommand::StartDrag);
             }
             let cy = full.center().y;
-            let mark = Rect::from_min_size(Pos2::new(full.left(), cy - 11.0), Vec2::splat(22.0));
+            let mark = Rect::from_min_size(
+                Pos2::new(full.left() + 6.0, cy - TITLEBAR_MARK_SIZE * 0.5),
+                Vec2::splat(TITLEBAR_MARK_SIZE),
+            );
             paint_roster_brand_mark(ui.painter(), mark);
+            let brand_font = semibold_font(12.0);
+            let brand = "RadRust VPN";
             ui.painter().text(
-                Pos2::new(mark.right() + 8.0, cy),
+                Pos2::new(mark.right() + 6.0, cy),
                 Align2::LEFT_CENTER,
-                "RadRust VPN",
-                semibold_font(12.0),
+                brand,
+                brand_font.clone(),
                 TEXT_PRIMARY,
             );
-            let btn = Vec2::splat(28.0);
-            let close_rect = Rect::from_center_size(Pos2::new(full.right() - btn.x * 0.5, cy), btn);
-            let min_rect = Rect::from_center_size(Pos2::new(close_rect.left() - 2.0 - btn.x * 0.5, cy), btn);
+            let close_center = Pos2::new(full.right() - 19.0, cy);
+            let close_rect = Rect::from_center_size(close_center, Vec2::new(38.0, TITLEBAR_H));
+            let min_rect = Rect::from_center_size(
+                Pos2::new(close_center.x - 46.0, cy),
+                Vec2::new(38.0, TITLEBAR_H),
+            );
+            if let Some(title) = window_title {
+                let brand_w = ui.fonts(|f| {
+                    f.layout_no_wrap(brand.to_string(), brand_font.clone(), TEXT_PRIMARY)
+                        .size()
+                        .x
+                });
+                let sep_x = mark.right() + 6.0 + brand_w + 12.0;
+                ui.painter().line_segment(
+                    [
+                        Pos2::new(sep_x, cy - 7.0),
+                        Pos2::new(sep_x, cy + 7.0),
+                    ],
+                    Stroke::new(1.0_f32, HAIRLINE),
+                );
+                let title_x = sep_x + 11.0;
+                let max_w = (min_rect.left() - 12.0 - title_x).max(40.0);
+                let shown = roster_fit_text(ui, &format!("— {title}"), medium_font(12.0), max_w);
+                ui.painter().text(
+                    Pos2::new(title_x, cy),
+                    Align2::LEFT_CENTER,
+                    shown,
+                    medium_font(12.0),
+                    TEXT_SECONDARY,
+                );
+            }
             for (rect, icon, id, close) in [
                 (min_rect, RosterIcon::Minimize, "roster_title_min", false),
                 (close_rect, RosterIcon::Close, "roster_title_close", true),
@@ -280,7 +329,7 @@ fn paint_roster_titlebar(ctx: &egui::Context) {
                 let hovered = resp.hovered();
                 if hovered {
                     ui.painter().rect_filled(
-                        rect,
+                        rect.shrink(4.0),
                         CornerRadius::same(RADIUS_SMALL),
                         if close { DANGER_TINT } else { SURFACE_HOVER },
                     );
@@ -290,8 +339,8 @@ fn paint_roster_titlebar(ctx: &egui::Context) {
                 } else {
                     TEXT_MUTED
                 };
-                paint_roster_icon(ui.painter(), rect.center(), 11.0, icon, color);
-                roster_focus_ring(ui, rect, &resp);
+                paint_roster_icon(ui.painter(), rect.center(), TITLEBAR_CONTROL_SIZE, icon, color);
+                roster_focus_ring(ui, rect.shrink(4.0), &resp);
                 let resp = resp
                     .on_hover_cursor(CursorIcon::PointingHand)
                     .on_hover_text(if close { "Закрыть" } else { "Свернуть" });
@@ -362,10 +411,13 @@ fn roster_menu_item_clicked(ui: &mut Ui, label: &str, hint: Option<&str>, enable
 }
 
 fn roster_tool_button(ui: &mut Ui, icon: RosterIcon, label: &str, primary: bool, enabled: bool) -> Response {
-    let font = medium_font(11.5);
+    let font = medium_font(12.0);
     let galley = ui.fonts(|f| f.layout_no_wrap(label.to_string(), font.clone(), TEXT_PRIMARY));
-    let width = 20.0 + 14.0 + 6.0 + galley.size().x;
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 32.0), if enabled { Sense::click() } else { Sense::hover() });
+    let width = 12.0 + TOOL_ICON_SIZE + 8.0 + galley.size().x + 12.0;
+    let (rect, response) = ui.allocate_exact_size(
+        Vec2::new(width, 34.0),
+        if enabled { Sense::click() } else { Sense::hover() },
+    );
     let hovered = enabled && response.hovered();
     let pressed = enabled && response.is_pointer_button_down_on();
     let radius = CornerRadius::same(RADIUS_SMALL);
@@ -390,8 +442,20 @@ fn roster_tool_button(ui: &mut Ui, icon: RosterIcon, label: &str, primary: bool,
     } else {
         roster_focus_ring(ui, rect, &response);
     }
-    paint_roster_icon(&painter, Pos2::new(rect.left() + 10.0 + 7.0, rect.center().y), 14.0, icon, fg);
-    painter.text(Pos2::new(rect.left() + 10.0 + 14.0 + 6.0, rect.center().y), Align2::LEFT_CENTER, label, font, fg);
+    paint_roster_icon(
+        &painter,
+        Pos2::new(rect.left() + 12.0 + TOOL_ICON_SIZE * 0.5, rect.center().y),
+        TOOL_ICON_SIZE,
+        icon,
+        fg,
+    );
+    painter.text(
+        Pos2::new(rect.left() + 12.0 + TOOL_ICON_SIZE + 8.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        font,
+        fg,
+    );
     if enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response }
 }
 
@@ -427,33 +491,6 @@ fn roster_text_input(ui: &mut Ui, value: &mut String, hint: &str, mono: bool, si
         );
     }
     response
-}
-
-fn roster_switch(ui: &mut Ui, checked: &mut bool, enabled: bool) -> Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(46.0, 28.0), if enabled { Sense::click() } else { Sense::hover() });
-    let hovered = enabled && response.hovered();
-    if enabled && roster_clicked(ui, &response) {
-        *checked = !*checked;
-    }
-    let track = if !enabled {
-        with_alpha(HAIRLINE, 0.5)
-    } else if *checked {
-        if hovered { ACCENT_HOVER } else { ACCENT }
-    } else if hovered {
-        SURFACE_HOVER
-    } else {
-        HAIRLINE
-    };
-    let border = if *checked && enabled { ACCENT_HOVER } else { BORDER_CONTROL };
-    ui.painter().rect_filled(rect, CornerRadius::same(14), track);
-    ui.painter().rect_stroke(rect, CornerRadius::same(14), Stroke::new(1.0_f32, border), StrokeKind::Inside);
-    let knob_x = if *checked { rect.right() - 14.0 } else { rect.left() + 14.0 };
-    let knob_color = if !enabled { TEXT_MUTED } else if *checked { TEXT_PRIMARY } else { TEXT_SECONDARY };
-    ui.painter().circle_filled(Pos2::new(knob_x, rect.center().y), 11.0, knob_color);
-    if response.has_focus() && roster_keyboard_nav(ui) {
-        ui.painter().rect_stroke(rect.expand(2.0), CornerRadius::same(16), Stroke::new(2.0_f32, ACCENT_TEXT), StrokeKind::Outside);
-    }
-    if enabled { response.on_hover_cursor(CursorIcon::PointingHand) } else { response }
 }
 
 fn paint_roster_avatar(painter: &Painter, center: Pos2, diameter: f32, initials: &str, is_self: bool) {

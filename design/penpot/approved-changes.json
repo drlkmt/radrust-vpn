@@ -12,7 +12,7 @@
         "Penpot #2",
         "Penpot #3"
       ],
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "CB-002",
@@ -24,7 +24,7 @@
         "Penpot #4",
         "Penpot #5"
       ],
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "CB-003",
@@ -34,7 +34,7 @@
         "FB-005",
         "Penpot #6"
       ],
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "CB-004",
@@ -44,7 +44,7 @@
         "FB-006",
         "Penpot #7"
       ],
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "CB-005",
@@ -54,7 +54,7 @@
         "FB-007",
         "Penpot #8"
       ],
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "CB-006",
@@ -70,7 +70,7 @@
         "Penpot #11",
         "Penpot #14"
       ],
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "CB-007",
@@ -82,7 +82,7 @@
         "Penpot #12",
         "Penpot #13"
       ],
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "CB-008",
@@ -104,7 +104,7 @@
         "Penpot #25",
         "Penpot #26"
       ],
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "CB-009",
@@ -114,7 +114,7 @@
         "FB-023",
         "Penpot #24"
       ],
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "CB-010",
@@ -124,7 +124,7 @@
         "FB-026",
         "Penpot #27"
       ],
-      "status": "pending"
+      "status": "done"
     }
   ]
 }
