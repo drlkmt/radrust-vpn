@@ -22,7 +22,7 @@ use radrust::util::{random_bytes, sanitize_name};
     name = "radrust-cli",
     version,
     about = "RadRust VPN — самостоятельный защищённый виртуальный LAN на Rust",
-    long_about = "RadRust VPN создаёт зашифрованную виртуальную локальную сеть поверх QUIC.\nОдин узел запускает хаб (server), остальные подключаются по секретному инвайту.\nТрафик передаётся через Wintun-адаптер. Это независимая реализация, не совместимая с Radmin VPN."
+    long_about = "RadRust VPN создаёт зашифрованную виртуальную локальную сеть поверх QUIC.\nОдин узел запускает хаб (server), остальные подключаются по секретному инвайту.\nТрафик передаётся через системный TUN-адаптер (Wintun на Windows). Это независимая реализация, не совместимая с Radmin VPN."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -40,7 +40,7 @@ enum Command {
     Up(UpArgs),
     /// Показать состояние запущенного VPN-клиента
     Status(StatusArgs),
-    /// Проверить окружение: Wintun, права администратора, платформу
+    /// Проверить окружение: TUN-адаптер, права, платформу
     Doctor,
     /// Показать лицензии встроенных компонентов
     Licenses,
@@ -103,7 +103,7 @@ struct UpArgs {
     /// Порт локальной панели на 127.0.0.1 (0 — без панели)
     #[arg(long)]
     ui_port: Option<u16>,
-    /// Не создавать Wintun-адаптер (только список участников и RTT, без IP-трафика)
+    /// Не создавать TUN-адаптер (только список участников и RTT, без IP-трафика)
     #[arg(long)]
     no_tun: bool,
     /// Не запускать локальную веб-панель
@@ -344,9 +344,12 @@ async fn run_up(args: UpArgs) -> Result<()> {
         bail!("неподдерживаемая версия профиля: {}", profile.version);
     }
     let decoded = Invite::decode(&profile.invite)?;
-    if !profile.no_tun && !radrust::tun::wintun_available() {
+    let probe = radrust::tun::probe();
+    if !profile.no_tun && !probe.available {
         bail!(
-        "Wintun недоступен: встроенная копия повреждена, а RADRUST_WINTUN_DLL не указывает на существующий файл. Запустите с --no-tun для режима без IP-трафика."
+            "TUN-адаптер ({}) недоступен: {}. Запустите с --no-tun для режима без IP-трафика.",
+            probe.backend.name(),
+            probe.detail
         );
     }
     storage::save_profile(&args.state, &profile)?;
@@ -358,11 +361,15 @@ async fn run_up(args: UpArgs) -> Result<()> {
         if profile.no_tun {
             "без TUN (только участники, без IP-трафика)"
         } else {
-            "Wintun L3 VPN"
+            probe.backend.name()
         }
     );
-    if !profile.no_tun && !radrust::tun::is_elevated() {
-        eprintln!("[warn] Процесс не запущен от имени администратора: создание Wintun-адаптера завершится ошибкой. Запустите терминал elevated или используйте --no-tun.");
+    if !profile.no_tun && !probe.privileged {
+        eprintln!(
+            "[warn] Недостаточно прав для TUN ({}): {}. Запустите с правами администратора/root или используйте --no-tun.",
+            probe.backend.name(),
+            probe.detail
+        );
     }
     radrust::client::run_client(profile, args.state).await
 }
@@ -460,7 +467,7 @@ async fn run_status(args: StatusArgs) -> Result<()> {
                 .unwrap_or_default()
         )
     };
-    println!("  Wintun:    {tun}");
+    println!("  TUN:       {tun}");
     println!("  Участники сети ({}):", snapshot.peers.len());
     if snapshot.peers.is_empty() {
         println!("    — пока никого, кроме вас");
@@ -488,46 +495,26 @@ fn run_doctor() -> Result<()> {
         std::env::consts::ARCH
     );
     println!("  Исполняемый:   {}", std::env::current_exe()?.display());
-    let elevated = radrust::tun::is_elevated();
+    let probe = radrust::tun::probe();
     println!(
         "  Права:         {}",
-        if elevated {
-            "администратор — Wintun можно создавать"
+        if probe.privileged {
+            "администратор/root — TUN-адаптер можно создавать"
         } else {
-            "обычный пользователь — для Wintun запустите терминал от имени администратора или используйте --no-tun"
+            "обычный пользователь — нужны права администратора/root или helper; доступен --no-tun"
         }
     );
-    let probe = radrust::tun::probe_wintun();
-    if probe.embedded {
-        println!(
-            "  Wintun DLL:    встроен в EXE — официальный Wintun {} amd64",
-            radrust::wintun_embedded::EMBEDDED_WINTUN_VERSION
-        );
-        println!(
-            "  Wintun SHA-256: {}",
-            radrust::wintun_embedded::EMBEDDED_WINTUN_SHA256
-        );
-        if let Some(path) = probe
-            .dll_path
-            .as_ref()
-            .filter(|p| p.exists() || probe.loaded)
-        {
-            println!("  Wintun файл:   {}", path.display());
-        }
-    } else {
-        println!(
-            "  Wintun DLL:    {}",
-            probe
-                .dll_path
-                .as_ref()
-                .map(|p| p.display().to_string())
-                .unwrap_or_else(|| "не найден".to_string())
-        );
+    println!("  TUN backend:   {}", probe.backend.name());
+    if let Some(version) = probe.version {
+        println!("  Wintun DLL:    встроен в EXE — официальный Wintun {version} amd64");
     }
-    println!("  Wintun статус: {}", probe.detail);
-    if !probe.loaded && !probe.embedded {
+    if let Some(sha256) = probe.sha256 {
+        println!("  Wintun SHA-256: {sha256}");
+    }
+    println!("  TUN статус:    {}", probe.detail);
+    if !probe.available && !probe.paths.is_empty() {
         println!("    Ожидаемые пути:");
-        for path in radrust::tun::wintun_candidates() {
+        for path in &probe.paths {
             println!("      {}", path.display());
         }
     }
@@ -545,14 +532,23 @@ fn run_licenses() -> Result<()> {
         "RadRust VPN {} — лицензии встроенных компонентов\n",
         env!("CARGO_PKG_VERSION")
     );
-    println!(
-        "Wintun {} (amd64) — официальный prebuilt DLL встроен в этот исполняемый файл без изменений",
-        radrust::wintun_embedded::EMBEDDED_WINTUN_VERSION
-    );
-    println!(
-        "SHA-256: {}\n",
-        radrust::wintun_embedded::EMBEDDED_WINTUN_SHA256
-    );
-    print!("{}", radrust::wintun_embedded::EMBEDDED_WINTUN_LICENSE);
+    let probe = radrust::tun::probe();
+    if let Some(version) = probe.version {
+        println!(
+            "Wintun {version} (amd64) — официальный prebuilt DLL встроен в этот исполняемый файл без изменений"
+        );
+        if let Some(sha256) = probe.sha256 {
+            println!("SHA-256: {sha256}\n");
+        }
+        if let Some(license) = probe.license {
+            print!("{license}");
+        }
+    } else {
+        println!(
+            "Платформенный TUN-адаптер ({}) использует системный интерфейс ОС; встроенных сторонних драйверов нет.",
+            probe.backend.name()
+        );
+        println!("RadRust VPN распространяется по лицензии MIT; полный текст — в файле LICENSE репозитория.");
+    }
     Ok(())
 }
