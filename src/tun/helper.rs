@@ -9,11 +9,21 @@ use std::io::{self, Read, Write};
 use std::mem::size_of;
 use std::net::Ipv4Addr;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+#[cfg(target_os = "macos")]
+use std::os::unix::net::UnixListener;
 use std::os::unix::net::UnixStream;
+#[cfg(target_os = "linux")]
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
+use std::path::Path;
+use std::path::PathBuf;
+#[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
 use std::ptr;
+#[cfg(target_os = "macos")]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_os = "macos")]
+use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -25,6 +35,7 @@ const MAX_FRAME: usize = 16 * 1024;
 const RADRUST_SUBNET: Ipv4Addr = Ipv4Addr::new(10, 66, 0, 0);
 const MIN_MTU: u16 = 576;
 const MAX_MTU: u16 = 2000;
+#[cfg(target_os = "linux")]
 const IPC_FD_ARG: &str = "--ipc-fd";
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -46,6 +57,8 @@ struct HelperResponse {
 pub(crate) struct HelperTun {
     pub fd: OwnedFd,
     pub name: String,
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    pub keepalive: Option<UnixStream>,
 }
 
 fn validate_request(request: &HelperRequest) -> Result<()> {
@@ -68,9 +81,17 @@ fn validate_request(request: &HelperRequest) -> Result<()> {
 }
 
 pub(crate) fn helper_installed() -> bool {
-    find_helper().is_some()
+    #[cfg(target_os = "linux")]
+    {
+        find_helper().is_some()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        helper_socket_path().exists()
+    }
 }
 
+#[cfg(target_os = "linux")]
 fn find_helper() -> Option<PathBuf> {
     if let Some(explicit) = std::env::var_os("RADRUST_TUN_HELPER") {
         let path = PathBuf::from(explicit);
@@ -89,12 +110,14 @@ fn find_helper() -> Option<PathBuf> {
     installed.is_file().then_some(installed)
 }
 
+#[cfg(target_os = "macos")]
+fn helper_socket_path() -> PathBuf {
+    std::env::var_os("RADRUST_TUN_SOCKET")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/var/run/radrust-vpn/tun.sock"))
+}
+
 pub(crate) fn create_via_helper(ip: Ipv4Addr, prefix_len: u8, mtu: u16) -> Result<HelperTun> {
-    let helper = find_helper().ok_or_else(|| {
-        anyhow!(
-            "radrust-tun-helper не найден; установите пакет RadRust или запустите с root/--no-tun"
-        )
-    })?;
     let request = HelperRequest {
         version: PROTOCOL_VERSION,
         ipv4: ip,
@@ -102,24 +125,60 @@ pub(crate) fn create_via_helper(ip: Ipv4Addr, prefix_len: u8, mtu: u16) -> Resul
         mtu,
     };
     validate_request(&request)?;
-    let (response, fd) = spawn_and_request(&helper, &request)?;
-    if !response.ok {
-        bail!(
-            "{}",
-            response
-                .error
-                .unwrap_or_else(|| "radrust-tun-helper завершился с ошибкой".to_string())
-        );
+    #[cfg(target_os = "linux")]
+    {
+        let helper = find_helper().ok_or_else(|| {
+            anyhow!(
+                "radrust-tun-helper не найден; установите пакет RadRust или запустите с root/--no-tun"
+            )
+        })?;
+        let (response, fd) = spawn_and_request(&helper, &request)?;
+        if !response.ok {
+            bail!(
+                "{}",
+                response
+                    .error
+                    .unwrap_or_else(|| "radrust-tun-helper завершился с ошибкой".to_string())
+            );
+        }
+        let fd = fd.ok_or_else(|| anyhow!("helper: не передан дескриптор TUN"))?;
+        Ok(HelperTun {
+            fd,
+            name: response
+                .adapter_name
+                .unwrap_or_else(|| ADAPTER_NAME.to_string()),
+            keepalive: None,
+        })
     }
-    let fd = fd.ok_or_else(|| anyhow!("helper: не передан дескриптор TUN"))?;
-    Ok(HelperTun {
-        fd,
-        name: response
-            .adapter_name
-            .unwrap_or_else(|| ADAPTER_NAME.to_string()),
-    })
+    #[cfg(target_os = "macos")]
+    {
+        let socket = helper_socket_path();
+        let mut stream = UnixStream::connect(&socket)
+            .with_context(|| format!("подключение к {}", socket.display()))?;
+        let payload = serde_json::to_vec(&request).context("сериализация запроса helper")?;
+        write_frame(&mut stream, &payload)?;
+        stream.flush().context("отправка запроса helper")?;
+        let (response, fd) = read_response(&mut stream)?;
+        if !response.ok {
+            bail!(
+                "{}",
+                response
+                    .error
+                    .unwrap_or_else(|| "radrust-tun-helper завершился с ошибкой".to_string())
+            );
+        }
+        let fd = fd.ok_or_else(|| anyhow!("helper: не передан дескриптор TUN"))?;
+        Ok(HelperTun {
+            fd,
+            name: response
+                .adapter_name
+                .unwrap_or_else(|| ADAPTER_NAME.to_string()),
+            keepalive: Some(stream),
+        })
+    }
 }
 
+#[cfg(target_os = "linux")]
 fn spawn_and_request(
     helper: &Path,
     request: &HelperRequest,
@@ -169,6 +228,7 @@ fn spawn_and_request(
     }
 }
 
+#[cfg(target_os = "linux")]
 fn create_socketpair() -> Result<(UnixStream, OwnedFd)> {
     let mut fds = [-1 as RawFd; 2];
     let rc = unsafe {
@@ -356,11 +416,11 @@ fn platform_create_configured_fd(
 
 #[cfg(target_os = "macos")]
 fn platform_create_configured_fd(
-    _ip: Ipv4Addr,
-    _prefix_len: u8,
-    _mtu: u16,
+    ip: Ipv4Addr,
+    prefix_len: u8,
+    mtu: u16,
 ) -> Result<(OwnedFd, String)> {
-    bail!("macOS LaunchDaemon helper ещё не реализован")
+    super::macos::create_configured_fd(ip, prefix_len, mtu)
 }
 
 fn platform_backend_name() -> &'static str {
@@ -374,6 +434,7 @@ fn platform_backend_name() -> &'static str {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn parse_ipc_fd() -> Result<RawFd> {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -394,7 +455,11 @@ fn parse_ipc_fd() -> Result<RawFd> {
 }
 
 pub(crate) fn run_helper_cli() -> i32 {
-    match run_helper_cli_inner() {
+    #[cfg(target_os = "linux")]
+    let result = run_linux_helper_cli_inner();
+    #[cfg(target_os = "macos")]
+    let result = run_macos_daemon();
+    match result {
         Ok(()) => 0,
         Err(err) => {
             eprintln!("radrust-tun-helper: {err:#}");
@@ -403,7 +468,8 @@ pub(crate) fn run_helper_cli() -> i32 {
     }
 }
 
-fn run_helper_cli_inner() -> Result<()> {
+#[cfg(target_os = "linux")]
+fn run_linux_helper_cli_inner() -> Result<()> {
     let raw_fd = parse_ipc_fd()?;
     // SAFETY: the helper owns the inherited IPC socket descriptor.
     let mut stream = unsafe { UnixStream::from_raw_fd(raw_fd) };
@@ -426,26 +492,147 @@ fn run_helper_cli_inner() -> Result<()> {
     })();
     let (response, tun_fd) = match outcome {
         Ok(value) => value,
-        Err(err) => (
-            HelperResponse {
-                ok: false,
-                error: Some(format!("{err:#}")),
-                adapter_name: None,
-                backend: Some(platform_backend_name().to_string()),
-            },
-            None,
-        ),
+        Err(err) => (error_response(format!("{err:#}")), None),
     };
-    let encoded = serde_json::to_vec(&response).context("сериализация ответа helper")?;
-    write_len(&mut stream, encoded.len())?;
-    send_marker(&mut stream, tun_fd.as_ref().map(|fd| fd.as_raw_fd()))?;
+    send_response(
+        &mut stream,
+        &response,
+        tun_fd.as_ref().map(|fd| fd.as_raw_fd()),
+    )?;
+    // The client now owns a duplicate descriptor; closing ours leaves the
+    // interface alive until the client closes its copy.
+    drop(tun_fd);
+    Ok(())
+}
+
+fn send_response(
+    stream: &mut UnixStream,
+    response: &HelperResponse,
+    fd: Option<RawFd>,
+) -> Result<()> {
+    let encoded = serde_json::to_vec(response).context("сериализация ответа helper")?;
+    write_len(stream, encoded.len())?;
+    send_marker(stream, fd)?;
     stream
         .write_all(&encoded)
         .context("отправка ответа helper")?;
     stream.flush().context("сброс ответа helper")?;
-    // The client now owns a duplicate descriptor; closing ours leaves the
-    // interface alive until the client closes its copy.
-    drop(tun_fd);
+    Ok(())
+}
+
+fn error_response(error: impl ToString) -> HelperResponse {
+    HelperResponse {
+        ok: false,
+        error: Some(error.to_string()),
+        adapter_name: None,
+        backend: Some(platform_backend_name().to_string()),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn run_macos_daemon() -> Result<()> {
+    use std::fs;
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+
+    let mut socket = helper_socket_path();
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--socket" {
+            let value = args
+                .next()
+                .ok_or_else(|| anyhow!("не указан путь после --socket"))?;
+            socket = PathBuf::from(value);
+        }
+    }
+    if let Some(parent) = socket.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("создание каталога {}", parent.display()))?;
+        fs::set_permissions(parent, fs::Permissions::from_mode(0o755)).ok();
+    }
+    match fs::symlink_metadata(&socket) {
+        Ok(meta) if meta.file_type().is_socket() => {
+            fs::remove_file(&socket)
+                .with_context(|| format!("удаление старого сокета {}", socket.display()))?;
+        }
+        Ok(_) => bail!("путь {} существует и не является сокетом", socket.display()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err).with_context(|| format!("проверка {}", socket.display())),
+    }
+    let listener = UnixListener::bind(&socket)
+        .with_context(|| format!("привязка сокета {}", socket.display()))?;
+    fs::set_permissions(&socket, fs::Permissions::from_mode(0o666))
+        .with_context(|| format!("права на сокет {}", socket.display()))?;
+    // Clear a route that may have remained after an unclean previous helper exit.
+    super::macos::remove_subnet_route(16);
+    let active = Arc::new(AtomicBool::new(false));
+    for incoming in listener.incoming() {
+        match incoming {
+            Ok(stream) => {
+                let active = active.clone();
+                std::thread::spawn(move || {
+                    if let Err(err) = handle_macos_client(stream, active) {
+                        eprintln!("radrust-tun-helper: {err:#}");
+                    }
+                });
+            }
+            Err(err) => {
+                eprintln!("radrust-tun-helper: accept failed: {err}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn handle_macos_client(mut stream: UnixStream, active: Arc<AtomicBool>) -> Result<()> {
+    let payload = read_frame(&mut stream)?;
+    let request: HelperRequest =
+        serde_json::from_slice(&payload).context("некорректный JSON запроса")?;
+    validate_request(&request)?;
+    if active
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        let response = error_response("helper: TUN-сессия уже активна");
+        send_response(&mut stream, &response, None)?;
+        return Ok(());
+    }
+    let outcome = (|| -> Result<()> {
+        let (fd, adapter_name) =
+            platform_create_configured_fd(request.ipv4, request.prefix_len, request.mtu)?;
+        struct RouteGuard(u8);
+        impl Drop for RouteGuard {
+            fn drop(&mut self) {
+                super::macos::remove_subnet_route(self.0);
+            }
+        }
+        let _route_guard = RouteGuard(request.prefix_len);
+        let response = HelperResponse {
+            ok: true,
+            error: None,
+            adapter_name: Some(adapter_name),
+            backend: Some(platform_backend_name().to_string()),
+        };
+        send_response(&mut stream, &response, Some(fd.as_raw_fd()))?;
+        // Keep only the client's descriptor: the utun interface lives while the
+        // client holds its keepalive connection and TUN fd.
+        drop(fd);
+        let mut ignored = [0u8; 1];
+        loop {
+            match stream.read(&mut ignored) {
+                Ok(0) => break,
+                Ok(_) => continue,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+        Ok(())
+    })();
+    if let Err(err) = outcome {
+        let response = error_response(format!("{err:#}"));
+        let _ = send_response(&mut stream, &response, None);
+    }
+    active.store(false, Ordering::Release);
     Ok(())
 }
 
