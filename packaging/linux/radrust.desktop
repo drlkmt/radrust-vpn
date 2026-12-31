@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=RadRust VPN
+Comment=Self-hosted encrypted virtual LAN
+Exec=radrust
+Icon=radrust
+Terminal=false
+Categories=Network;
+StartupWMClass=radrust

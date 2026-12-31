@@ -18,7 +18,7 @@ pub mod util;
 // free of GUI/client-only dependencies.
 #[cfg(feature = "client")]
 pub mod client;
-#[cfg(all(windows, feature = "gui"))]
+#[cfg(feature = "gui")]
 pub mod gui_backend;
 #[cfg(feature = "client")]
 pub mod state;

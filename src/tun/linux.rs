@@ -79,7 +79,6 @@ impl IfReq {
         }
     }
 
-    #[cfg(test)]
     fn flags(&self) -> c_short {
         unsafe { *(self.data.as_ptr() as *const c_short) }
     }
@@ -94,20 +93,24 @@ fn tun_device_available() -> bool {
 }
 
 pub fn probe() -> TunProbe {
-    let available = tun_device_available();
+    let device_available = tun_device_available();
     let privileged = is_elevated();
-    let detail = if !available {
+    let helper_available = super::helper::helper_installed();
+    let available = device_available && (privileged || helper_available);
+    let detail = if !device_available {
         "не найден /dev/net/tun — загружен ли модуль tun?".to_string()
-    } else if !privileged {
-        "нужны права root или привилегированный radrust-tun-helper".to_string()
+    } else if privileged {
+        "готов к созданию TUN-интерфейса (root)".to_string()
+    } else if helper_available {
+        "готов через radrust-tun-helper".to_string()
     } else {
-        "готов к созданию TUN-интерфейса".to_string()
+        "нужны права root или привилегированный radrust-tun-helper".to_string()
     };
     TunProbe {
         backend: TunBackend::LinuxTun,
         available,
         privileged,
-        can_create: available && privileged,
+        can_create: available,
         detail,
         embedded: false,
         version: None,
@@ -131,7 +134,12 @@ impl TunDevice {
         mtu: u16,
         packets_tx: mpsc::Sender<Vec<u8>>,
     ) -> Result<Self> {
-        let (fd, name) = create_configured_fd(ip, prefix_len, mtu)?;
+        let (fd, name) = if is_elevated() {
+            create_configured_fd(ip, prefix_len, mtu)?
+        } else {
+            let helper = super::helper::create_via_helper(ip, prefix_len, mtu)?;
+            (helper.fd, helper.name)
+        };
         Self::from_configured_fd(fd, name, packets_tx)
     }
 
@@ -260,7 +268,10 @@ pub fn create_configured_fd(ip: Ipv4Addr, prefix_len: u8, mtu: u16) -> Result<(O
 fn configure_interface(ip: Ipv4Addr, prefix_len: u8, mtu: u16, name: &str) -> Result<()> {
     let sock = unsafe { libc::socket(libc::AF_INET, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0) };
     if sock < 0 {
-        bail!("не удалось открыть AF_INET сокет для настройки TUN: {}", io::Error::last_os_error());
+        bail!(
+            "не удалось открыть AF_INET сокет для настройки TUN: {}",
+            io::Error::last_os_error()
+        );
     }
     let sock = unsafe { OwnedFd::from_raw_fd(sock) };
 

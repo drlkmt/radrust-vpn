@@ -53,6 +53,8 @@ pub struct GuiModel {
     pub last_error: Option<String>,
     pub can_wintun: bool,
     pub elevated: bool,
+    pub tun_backend: String,
+    pub tun_detail: String,
     pub generation: u64,
 }
 
@@ -142,11 +144,7 @@ impl GuiPaths {
         let root = if let Some(explicit) = std::env::var_os("RADRUST_GUI_DATA") {
             PathBuf::from(explicit)
         } else {
-            let base = std::env::var_os("LOCALAPPDATA")
-                .or_else(|| std::env::var_os("APPDATA"))
-                .map(PathBuf::from)
-                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-            base.join("RadRustVPN").join("gui")
+            gui_root_with_env(|key| std::env::var_os(key))
         };
         Self::from_root(root)
     }
@@ -157,6 +155,42 @@ impl GuiPaths {
             clients: root.join("clients"),
             root,
         }
+    }
+}
+
+fn gui_root_with_env(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let base = env("LOCALAPPDATA")
+            .or_else(|| env("APPDATA"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        base.join("RadRustVPN").join("gui")
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let base = env("XDG_DATA_HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                env("HOME")
+                    .filter(|value| !value.is_empty())
+                    .map(|home| PathBuf::from(home).join(".local").join("share"))
+            })
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        base.join("radrust-vpn").join("gui")
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let base = env("HOME")
+            .filter(|value| !value.is_empty())
+            .map(|home| {
+                PathBuf::from(home)
+                    .join("Library")
+                    .join("Application Support")
+            })
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        base.join("RadRustVPN").join("gui")
     }
 }
 
@@ -649,13 +683,15 @@ impl GuiBackend {
             })?;
             paths = GuiPaths::from_root(fallback);
         }
-        let elevated = tun::is_elevated();
-        let wintun_path = tun::diagnostic_wintun_path();
-        let wintun_available = tun::wintun_available();
-        let can_wintun = elevated && wintun_available;
+        let probe = tun::probe();
+        let elevated = probe.privileged;
+        let can_wintun = probe.can_create;
         eprintln!(
-            "[gui-backend] elevated={elevated} wintun_available={wintun_available} wintun_dll={:?} can_wintun={can_wintun} exe={:?}",
-            wintun_path,
+            "[gui-backend] backend={} privileged={} can_create={} detail={} exe={:?}",
+            probe.backend.name(),
+            elevated,
+            can_wintun,
+            probe.detail,
             std::env::current_exe().ok()
         );
         let store = GuiStore::load(&paths.store_file, can_wintun);
@@ -666,6 +702,8 @@ impl GuiBackend {
                 last_error: None,
                 can_wintun,
                 elevated,
+                tun_backend: probe.backend.name().to_string(),
+                tun_detail: probe.detail,
                 generation: 0,
             })),
         };
@@ -738,6 +776,58 @@ impl Drop for GuiBackend {
         let _ = self.tx.send(BackendCmd::Shutdown);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gui_root_uses_platform_data_directory() {
+        #[cfg(windows)]
+        {
+            let root = gui_root_with_env(|key| {
+                (key == "LOCALAPPDATA")
+                    .then(|| std::ffi::OsString::from("C:\\Users\\test\\AppData\\Local"))
+            });
+            assert_eq!(
+                root,
+                PathBuf::from("C:\\Users\\test\\AppData\\Local")
+                    .join("RadRustVPN")
+                    .join("gui")
+            );
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let root = gui_root_with_env(|key| {
+                (key == "XDG_DATA_HOME")
+                    .then(|| std::ffi::OsString::from("/home/test/.local/share/state"))
+            });
+            assert_eq!(
+                root,
+                PathBuf::from("/home/test/.local/share/state")
+                    .join("radrust-vpn")
+                    .join("gui")
+            );
+            let fallback = gui_root_with_env(|key| {
+                (key == "HOME").then(|| std::ffi::OsString::from("/home/test"))
+            });
+            assert_eq!(
+                fallback,
+                PathBuf::from("/home/test/.local/share/radrust-vpn/gui")
+            );
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let root = gui_root_with_env(|key| {
+                (key == "HOME").then(|| std::ffi::OsString::from("/Users/test"))
+            });
+            assert_eq!(
+                root,
+                PathBuf::from("/Users/test/Library/Application Support/RadRustVPN/gui")
+            );
         }
     }
 }

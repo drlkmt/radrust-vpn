@@ -11,6 +11,7 @@ default = ["hub", "client", "gui"]
 hub = []
 client = ["dep:ed25519-dalek", "dep:sha2", "dep:libloading", "dep:libc"]
 gui = ["client", "dep:eframe", "dep:reqwest"]
+tun-helper = ["client"]
 
 [lib]
 name = "radrust"
@@ -31,6 +32,11 @@ name = "radrust"
 path = "src/bin/radrust-gui.rs"
 required-features = ["gui"]
 
+[[bin]]
+name = "radrust-tun-helper"
+path = "src/bin/radrust-tun-helper.rs"
+required-features = ["tun-helper"]
+
 [dependencies]
 anyhow = "1.0"
 base64 = "0.22"
@@ -48,15 +54,21 @@ tokio = { version = "1.40", features = ["rt-multi-thread", "macros", "net", "tim
 # Optional desktop-client dependencies. Enabling the `client`/`gui` features
 # on Linux/macOS must not change the portable hub build.
 ed25519-dalek = { version = "2", features = ["rand_core"], optional = true }
-eframe = { version = "=0.31.1", default-features = false, features = ["glow", "default_fonts"], optional = true }
 sha2 = { version = "0.10", optional = true }
 libc = { version = "0.2", optional = true }
 
 # Windows-only client/GUI dependencies. The server binary radrust-hub builds
 # on Linux without compiling a GUI toolkit, Wintun loader or Ed25519 client code.
 [target.'cfg(windows)'.dependencies]
+eframe = { version = "=0.31.1", default-features = false, features = ["glow", "default_fonts"], optional = true }
 libloading = { version = "0.8", optional = true }
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls-no-provider"], optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "=0.31.1", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"], optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+eframe = { version = "=0.31.1", default-features = false, features = ["glow", "default_fonts"], optional = true }
 
 [profile.release]
 opt-level = "s"
