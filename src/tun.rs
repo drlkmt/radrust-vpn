@@ -86,6 +86,15 @@ pub fn is_elevated() -> bool {
     linux::is_elevated()
 }
 
+#[cfg(unix)]
+mod helper;
+
+/// Entry point for the `radrust-tun-helper` binary.
+#[cfg(unix)]
+pub fn run_tun_helper() -> i32 {
+    helper::run_helper_cli()
+}
+
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]

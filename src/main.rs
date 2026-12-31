@@ -364,7 +364,7 @@ async fn run_up(args: UpArgs) -> Result<()> {
             probe.backend.name()
         }
     );
-    if !profile.no_tun && !probe.privileged {
+    if !profile.no_tun && !probe.can_create {
         eprintln!(
             "[warn] Недостаточно прав для TUN ({}): {}. Запустите с правами администратора/root или используйте --no-tun.",
             probe.backend.name(),

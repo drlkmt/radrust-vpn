@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+HELPER=/usr/libexec/radrust-vpn/radrust-tun-helper
+if [ -f "$HELPER" ]; then
+  chown root:root "$HELPER"
+  chmod 0755 "$HELPER"
+  if command -v setcap >/dev/null 2>&1; then
+    setcap cap_net_admin+ep "$HELPER" || echo "radrust-vpn: failed to set cap_net_admin; VPN traffic will be unavailable" >&2
+  fi
+fi
+exit 0
