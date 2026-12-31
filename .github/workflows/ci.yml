@@ -160,11 +160,11 @@ jobs:
 
       - name: Clippy (client and CLI, warnings denied)
         shell: bash
-        run: cargo clippy --locked --no-default-features --features client --lib --bin radrust-cli -- -D warnings
+        run: cargo clippy --locked --no-default-features --features client,tun-helper --lib --bin radrust-cli --bin radrust-tun-helper -- -D warnings
 
       - name: Client and hub integration tests
         shell: bash
-        run: cargo test --locked --no-default-features --features client --lib --bin radrust-cli --test hub_integration --no-fail-fast
+        run: cargo test --locked --no-default-features --features client,tun-helper --lib --bin radrust-cli --bin radrust-tun-helper --test hub_integration --no-fail-fast
 
       - name: Real Linux TUN integration test (root)
         shell: bash
@@ -174,7 +174,7 @@ jobs:
             echo '/dev/net/tun is required for the privileged Linux TUN test' >&2
             exit 1
           fi
-          test_bin="$(cargo test --locked --no-default-features --features client --lib --no-run --message-format=json | python3 -c 'import json,sys; exes=[m["executable"] for m in map(json.loads,sys.stdin) if m.get("reason")=="compiler-artifact" and m.get("executable") and m.get("target",{}).get("name")=="radrust" and m.get("profile",{}).get("test")]; print(exes[-1])')"
+          test_bin="$(cargo test --locked --no-default-features --features client,tun-helper --lib --no-run --message-format=json | python3 -c 'import json,sys; exes=[m["executable"] for m in map(json.loads,sys.stdin) if m.get("reason")=="compiler-artifact" and m.get("executable") and m.get("target",{}).get("name")=="radrust" and m.get("profile",{}).get("test")]; print(exes[-1])')"
           echo "linux tun test binary: $test_bin"
           sudo -n "$test_bin" tun::linux::tests::linux_tun_roundtrips_ipv4_packets_and_cleans_up --ignored --nocapture
 

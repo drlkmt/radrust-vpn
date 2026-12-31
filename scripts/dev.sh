@@ -113,9 +113,9 @@ case "$TASK" in
   check) cargo_run check --locked --no-default-features --features hub --lib --bin radrust-hub --example linux-tun-peer ;;
   lint) cargo_run clippy --locked --no-default-features --features hub --lib --bin radrust-hub --examples -- -D warnings ;;
   test) cargo_run test --locked --no-default-features --features hub --lib --bin radrust-hub "$@" ;;
-  client-check) cargo_run check --locked --no-default-features --features client --lib --bin radrust-cli ;;
-  client-lint) cargo_run clippy --locked --no-default-features --features client --lib --bin radrust-cli -- -D warnings ;;
-  client-test) cargo_run test --locked --no-default-features --features client --lib --bin radrust-cli --test hub_integration "$@" ;;
+  client-check) cargo_run check --locked --no-default-features --features client,tun-helper --lib --bin radrust-cli --bin radrust-tun-helper ;;
+  client-lint) cargo_run clippy --locked --no-default-features --features client,tun-helper --lib --bin radrust-cli --bin radrust-tun-helper -- -D warnings ;;
+  client-test) cargo_run test --locked --no-default-features --features client,tun-helper --lib --bin radrust-cli --bin radrust-tun-helper --test hub_integration "$@" ;;
   design-check) design_check ;;
   verify)
     design_check

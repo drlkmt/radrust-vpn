@@ -8,6 +8,7 @@ use std::ffi::{c_char, c_int, c_ulong, c_void, CStr};
 use std::io;
 use std::net::Ipv4Addr;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::net::UnixStream;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -49,13 +50,17 @@ pub fn is_elevated() -> bool {
 
 pub fn probe() -> TunProbe {
     let privileged = is_elevated();
+    let helper_available = super::helper::helper_installed();
+    let available = privileged || helper_available;
     TunProbe {
         backend: TunBackend::MacOsUtun,
-        available: true,
+        available,
         privileged,
-        can_create: privileged,
+        can_create: available,
         detail: if privileged {
-            "готов к созданию utun-интерфейса".to_string()
+            "готов к созданию utun-интерфейса (root)".to_string()
+        } else if helper_available {
+            "готов через radrust-tun-helper".to_string()
         } else {
             "нужен root или привилегированный radrust-tun-helper".to_string()
         },
@@ -72,6 +77,7 @@ pub struct TunDevice {
     name: String,
     stop: Arc<AtomicBool>,
     reader: Option<JoinHandle<()>>,
+    _keepalive: Option<UnixStream>,
 }
 
 impl TunDevice {
@@ -81,73 +87,23 @@ impl TunDevice {
         mtu: u16,
         packets_tx: mpsc::Sender<Vec<u8>>,
     ) -> Result<Self> {
-        if mtu == 0 || prefix_len == 0 || prefix_len > 32 {
-            bail!("invalid TUN configuration: prefix_len={prefix_len}, mtu={mtu}");
-        }
-        let fd = unsafe { libc::socket(AF_SYSTEM, libc::SOCK_DGRAM, SYSPROTO_CONTROL) };
-        if fd < 0 {
-            bail!("socket(PF_SYSTEM) failed: {}", io::Error::last_os_error());
-        }
-        let close_raw = || unsafe {
-            libc::close(fd);
+        let (fd, name, keepalive) = if is_elevated() {
+            let (fd, name) = create_configured_fd(ip, prefix_len, mtu)?;
+            (fd, name, None)
+        } else {
+            let helper = super::helper::create_via_helper(ip, prefix_len, mtu)?;
+            (helper.fd, helper.name, helper.keepalive)
         };
-        let mut info = CtlInfo {
-            ctl_id: 0,
-            ctl_name: [0; 96],
-        };
-        for (dst, src) in info.ctl_name.iter_mut().zip(UTUN_CONTROL_NAME.iter()) {
-            *dst = *src as c_char;
-        }
-        if unsafe { libc::ioctl(fd, CTLIOCGINFO as _, &mut info) } < 0 {
-            let err = io::Error::last_os_error();
-            close_raw();
-            bail!("CTLIOCGINFO failed: {err}");
-        }
-        let control = SockaddrCtl {
-            sc_len: std::mem::size_of::<SockaddrCtl>() as u8,
-            sc_family: AF_SYSTEM as u8,
-            ss_sysaddr: AF_SYS_CONTROL,
-            sc_id: info.ctl_id,
-            sc_unit: 0,
-            sc_reserved: [0; 5],
-        };
-        let rc = unsafe {
-            libc::connect(
-                fd,
-                &control as *const SockaddrCtl as *const libc::sockaddr,
-                std::mem::size_of::<SockaddrCtl>() as libc::socklen_t,
-            )
-        };
-        if rc < 0 {
-            let err = io::Error::last_os_error();
-            close_raw();
-            bail!("connecting utun control socket failed: {err}");
-        }
-        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+        Self::from_configured_fd(fd, name, packets_tx, keepalive)
+    }
+
+    pub fn from_configured_fd(
+        fd: OwnedFd,
+        name: String,
+        packets_tx: mpsc::Sender<Vec<u8>>,
+        keepalive: Option<UnixStream>,
+    ) -> Result<Self> {
         let raw_fd = fd.as_raw_fd();
-        let mut name_buf = [0u8; 64];
-        let mut name_len = name_buf.len() as libc::socklen_t;
-        let rc = unsafe {
-            libc::getsockopt(
-                raw_fd,
-                SYSPROTO_CONTROL,
-                UTUN_OPT_IFNAME,
-                name_buf.as_mut_ptr() as *mut c_void,
-                &mut name_len,
-            )
-        };
-        if rc < 0 {
-            let err = io::Error::last_os_error();
-            bail!("UTUN_OPT_IFNAME failed: {err}");
-        }
-        let name = CStr::from_bytes_until_nul(&name_buf)
-            .map_err(|_| anyhow::anyhow!("utun interface name is not NUL-terminated"))?
-            .to_string_lossy()
-            .into_owned();
-        if name.is_empty() || name.len() >= IFNAMSIZ {
-            bail!("unexpected utun interface name: {name:?}");
-        }
-        configure_interface(ip, prefix_len, mtu, &name)?;
         let stop = Arc::new(AtomicBool::new(false));
         let reader_stop = stop.clone();
         let reader = std::thread::Builder::new()
@@ -159,6 +115,7 @@ impl TunDevice {
             name,
             stop,
             reader: Some(reader),
+            _keepalive: keepalive,
         })
     }
 
@@ -193,6 +150,95 @@ impl TunDevice {
         Ok(())
     }
 }
+
+/// Create and configure utun; used by direct root mode and the helper.
+pub fn create_configured_fd(ip: Ipv4Addr, prefix_len: u8, mtu: u16) -> Result<(OwnedFd, String)> {
+    if mtu == 0 || prefix_len == 0 || prefix_len > 32 {
+        bail!("invalid TUN configuration: prefix_len={prefix_len}, mtu={mtu}");
+    }
+    let fd = unsafe { libc::socket(AF_SYSTEM, libc::SOCK_DGRAM, SYSPROTO_CONTROL) };
+    if fd < 0 {
+        bail!("socket(PF_SYSTEM) failed: {}", io::Error::last_os_error());
+    }
+    let close_raw = || unsafe {
+        libc::close(fd);
+    };
+    let mut info = CtlInfo {
+        ctl_id: 0,
+        ctl_name: [0; 96],
+    };
+    for (dst, src) in info.ctl_name.iter_mut().zip(UTUN_CONTROL_NAME.iter()) {
+        *dst = *src as c_char;
+    }
+    if unsafe { libc::ioctl(fd, CTLIOCGINFO as _, &mut info) } < 0 {
+        let err = io::Error::last_os_error();
+        close_raw();
+        bail!("CTLIOCGINFO failed: {err}");
+    }
+    let control = SockaddrCtl {
+        sc_len: std::mem::size_of::<SockaddrCtl>() as u8,
+        sc_family: AF_SYSTEM as u8,
+        ss_sysaddr: AF_SYS_CONTROL,
+        sc_id: info.ctl_id,
+        sc_unit: 0,
+        sc_reserved: [0; 5],
+    };
+    let rc = unsafe {
+        libc::connect(
+            fd,
+            &control as *const SockaddrCtl as *const libc::sockaddr,
+            std::mem::size_of::<SockaddrCtl>() as libc::socklen_t,
+        )
+    };
+    if rc < 0 {
+        let err = io::Error::last_os_error();
+        close_raw();
+        bail!("connecting utun control socket failed: {err}");
+    }
+    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    let raw_fd = fd.as_raw_fd();
+    let mut name_buf = [0u8; 64];
+    let mut name_len = name_buf.len() as libc::socklen_t;
+    let rc = unsafe {
+        libc::getsockopt(
+            raw_fd,
+            SYSPROTO_CONTROL,
+            UTUN_OPT_IFNAME,
+            name_buf.as_mut_ptr() as *mut c_void,
+            &mut name_len,
+        )
+    };
+    if rc < 0 {
+        let err = io::Error::last_os_error();
+        bail!("UTUN_OPT_IFNAME failed: {err}");
+    }
+    let name = CStr::from_bytes_until_nul(&name_buf)
+        .map_err(|_| anyhow::anyhow!("utun interface name is not NUL-terminated"))?
+        .to_string_lossy()
+        .into_owned();
+    if name.is_empty() || name.len() >= IFNAMSIZ {
+        bail!("unexpected utun interface name: {name:?}");
+    }
+    configure_interface(ip, prefix_len, mtu, &name)?;
+    Ok((fd, name))
+}
+
+/// Remove the subnet route after a helper session ends. Best-effort: routes
+/// tied to a removed utun may already be gone.
+pub fn remove_subnet_route(prefix_len: u8) {
+    let mask = crate::protocol::prefix_to_netmask(prefix_len);
+    let network = u32::from(RADRUST_SUBNET) & u32::from(mask);
+    let network = Ipv4Addr::from(network);
+    let args = vec![
+        "-n".to_string(),
+        "delete".to_string(),
+        "-net".to_string(),
+        format!("{network}/{prefix_len}"),
+    ];
+    let _ = run_command("/sbin/route", &args);
+}
+
+const RADRUST_SUBNET: Ipv4Addr = Ipv4Addr::new(10, 66, 0, 0);
 
 impl Drop for TunDevice {
     fn drop(&mut self) {
