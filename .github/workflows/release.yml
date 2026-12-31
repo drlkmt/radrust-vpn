@@ -156,8 +156,13 @@ jobs:
         run: |
           set -euo pipefail
           cargo fmt --all -- --check
-          cargo clippy --locked --lib --bin radrust-hub --examples -- -D warnings
-          cargo test --locked --lib --bin radrust-hub --no-fail-fast
+          cargo clippy --locked --no-default-features --features hub --lib --bin radrust-hub --examples -- -D warnings
+          cargo test --locked --no-default-features --features hub --lib --bin radrust-hub --no-fail-fast
+          tree="$(cargo tree --locked --no-default-features --features hub -e normal)"
+          if printf '%s\n' "$tree" | grep -Eq 'eframe|reqwest|libloading|ed25519-dalek'; then
+            echo 'Hub feature must not pull desktop client/GUI dependencies' >&2
+            exit 1
+          fi
 
       - name: Build and stage static Linux hub
         shell: bash
@@ -165,7 +170,7 @@ jobs:
           CC_x86_64_unknown_linux_musl: musl-gcc
         run: |
           set -euo pipefail
-          cargo build --release --locked --target x86_64-unknown-linux-musl --bin radrust-hub
+          cargo build --release --locked --no-default-features --features hub --target x86_64-unknown-linux-musl --bin radrust-hub
           bin=target/x86_64-unknown-linux-musl/release/radrust-hub
           file "$bin"
           ldd "$bin" > /tmp/radrust-release-ldd.txt 2>&1 || true

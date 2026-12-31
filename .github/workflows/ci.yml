@@ -97,17 +97,28 @@ jobs:
 
       - name: Clippy (portable targets, warnings denied)
         shell: bash
-        run: cargo clippy --locked --lib --bin radrust-hub --examples -- -D warnings
+        run: cargo clippy --locked --no-default-features --features hub --lib --bin radrust-hub --examples -- -D warnings
 
       - name: Portable core tests
         shell: bash
-        run: cargo test --locked --lib --bin radrust-hub --no-fail-fast
+        run: cargo test --locked --no-default-features --features hub --lib --bin radrust-hub --no-fail-fast
+
+      - name: Verify hub dependency isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          tree="$(cargo tree --locked --no-default-features --features hub -e normal)"
+          printf '%s\n' "$tree"
+          if printf '%s\n' "$tree" | grep -Eq 'eframe|reqwest|libloading|ed25519-dalek'; then
+            echo 'Hub feature must not pull desktop client/GUI dependencies' >&2
+            exit 1
+          fi
 
       - name: Build static Linux hub
         shell: bash
         env:
           CC_x86_64_unknown_linux_musl: musl-gcc
-        run: cargo build --release --locked --target x86_64-unknown-linux-musl --bin radrust-hub
+        run: cargo build --release --locked --no-default-features --features hub --target x86_64-unknown-linux-musl --bin radrust-hub
 
       - name: Verify static ELF
         shell: bash
