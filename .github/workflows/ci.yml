@@ -130,6 +130,54 @@ jobs:
           cat /tmp/radrust-ldd.txt
           grep -q 'statically linked' /tmp/radrust-ldd.txt
 
+  macos-portable:
+    name: macOS portable hub
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      - name: Check formatting
+        shell: bash
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (portable hub, warnings denied)
+        shell: bash
+        run: cargo clippy --locked --no-default-features --features hub --lib --bin radrust-hub --examples -- -D warnings
+
+      - name: Portable core tests
+        shell: bash
+        run: cargo test --locked --no-default-features --features hub --lib --bin radrust-hub --no-fail-fast
+
+      - name: Verify hub dependency isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          tree="$(cargo tree --locked --no-default-features --features hub -e normal)"
+          printf '%s\n' "$tree"
+          if printf '%s\n' "$tree" | grep -Eq 'eframe|reqwest|libloading|ed25519-dalek'; then
+            echo 'Hub feature must not pull desktop client/GUI dependencies' >&2
+            exit 1
+          fi
+
+      - name: Build macOS hub
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --no-default-features --features hub --bin radrust-hub
+          file target/release/radrust-hub
+
   design-integrity:
     name: Design bundle and approval gate
     runs-on: ubuntu-latest
