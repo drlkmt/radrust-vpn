@@ -260,7 +260,10 @@ pub fn create_configured_fd(ip: Ipv4Addr, prefix_len: u8, mtu: u16) -> Result<(O
 fn configure_interface(ip: Ipv4Addr, prefix_len: u8, mtu: u16, name: &str) -> Result<()> {
     let sock = unsafe { libc::socket(libc::AF_INET, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0) };
     if sock < 0 {
-        bail!("не удалось открыть AF_INET сокет для настройки TUN: {}", io::Error::last_os_error());
+        bail!(
+            "не удалось открыть AF_INET сокет для настройки TUN: {}",
+            io::Error::last_os_error()
+        );
     }
     let sock = unsafe { OwnedFd::from_raw_fd(sock) };
 

@@ -74,9 +74,9 @@ pub fn probe() -> TunProbe {
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::TunDevice;
-#[cfg(target_os = "linux")]
 pub use linux::create_configured_fd as create_configured_tun_fd;
+#[cfg(target_os = "linux")]
+pub use linux::TunDevice;
 #[cfg(target_os = "linux")]
 pub fn probe() -> TunProbe {
     linux::probe()
