@@ -79,7 +79,6 @@ impl IfReq {
         }
     }
 
-    #[cfg(test)]
     fn flags(&self) -> c_short {
         unsafe { *(self.data.as_ptr() as *const c_short) }
     }
