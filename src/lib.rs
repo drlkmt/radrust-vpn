@@ -9,21 +9,22 @@ pub mod server;
 pub mod storage;
 pub mod tls;
 pub mod topology;
-#[cfg(windows)]
+#[cfg(all(windows, feature = "gui"))]
 pub mod updater;
 pub mod util;
 
-// Windows desktop client: Wintun, native egui GUI, local web dashboard and
-// the CLI client binary. Not part of the Linux hub build.
-#[cfg(windows)]
+// Desktop client: Wintun, native egui GUI, local web dashboard and the CLI
+// client binary. Kept behind explicit Cargo features so the hub build stays
+// free of GUI/client-only dependencies.
+#[cfg(all(windows, feature = "client"))]
 pub mod client;
-#[cfg(windows)]
+#[cfg(all(windows, feature = "gui"))]
 pub mod gui_backend;
-#[cfg(windows)]
+#[cfg(all(windows, feature = "client"))]
 pub mod state;
-#[cfg(windows)]
+#[cfg(all(windows, feature = "client"))]
 pub mod tun;
-#[cfg(windows)]
+#[cfg(all(windows, feature = "client"))]
 pub mod web;
-#[cfg(windows)]
+#[cfg(all(windows, feature = "client"))]
 pub mod wintun_embedded;

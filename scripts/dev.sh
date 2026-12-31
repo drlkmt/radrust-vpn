@@ -107,27 +107,27 @@ case "$TASK" in
   doctor) doctor ;;
   fmt) cargo_run fmt --all ;;
   fmt-check) cargo_run fmt --all -- --check ;;
-  check) cargo_run check --locked --lib --bin radrust-hub --example linux-tun-peer ;;
-  lint) cargo_run clippy --locked --lib --bin radrust-hub --examples -- -D warnings ;;
-  test) cargo_run test --locked --lib --bin radrust-hub "$@" ;;
+  check) cargo_run check --locked --no-default-features --features hub --lib --bin radrust-hub --example linux-tun-peer ;;
+  lint) cargo_run clippy --locked --no-default-features --features hub --lib --bin radrust-hub --examples -- -D warnings ;;
+  test) cargo_run test --locked --no-default-features --features hub --lib --bin radrust-hub "$@" ;;
   design-check) design_check ;;
   verify)
     design_check
     cargo_run fmt --all -- --check
-    cargo_run clippy --locked --lib --bin radrust-hub --examples -- -D warnings
-    cargo_run test --locked --lib --bin radrust-hub
+    cargo_run clippy --locked --no-default-features --features hub --lib --bin radrust-hub --examples -- -D warnings
+    cargo_run test --locked --no-default-features --features hub --lib --bin radrust-hub
     ;;
   build)
-    cargo_run build --release --locked --bin radrust-hub
+    cargo_run build --release --locked --no-default-features --features hub --bin radrust-hub
     describe_hub "$CARGO_TARGET_DIR/release/radrust-hub"
     ;;
   build-static)
     section 'Cross-compiling static Linux hub (x86_64-unknown-linux-musl)'
     CC_x86_64_unknown_linux_musl="${CC_x86_64_unknown_linux_musl:-musl-gcc}" \
-      cargo_run build --release --locked --target x86_64-unknown-linux-musl --bin radrust-hub
+      cargo_run build --release --locked --no-default-features --features hub --target x86_64-unknown-linux-musl --bin radrust-hub
     describe_hub "$CARGO_TARGET_DIR/x86_64-unknown-linux-musl/release/radrust-hub"
     ;;
-  doc) cargo_run doc --locked --no-deps --document-private-items --lib --bin radrust-hub ;;
-  coverage) cargo_run llvm-cov --locked --lib --summary-only ;;
+  doc) cargo_run doc --locked --no-default-features --features hub --no-deps --document-private-items --lib --bin radrust-hub ;;
+  coverage) cargo_run llvm-cov --locked --no-default-features --features hub --lib --summary-only ;;
   *) echo "Unknown Linux task: $TASK" >&2; show_help >&2; exit 2 ;;
 esac
