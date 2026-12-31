@@ -34,6 +34,9 @@ RadRust Linux/WSL developer tasks
   bash scripts/dev.sh check          Type-check portable lib, hub, integration tests, Linux example
   bash scripts/dev.sh lint           Clippy on portable targets, warnings denied
   bash scripts/dev.sh test           cargo test portable lib/hub unit tests
+  bash scripts/dev.sh client-check   Type-check headless Linux client/CLI
+  bash scripts/dev.sh client-lint    Clippy on Linux client/CLI
+  bash scripts/dev.sh client-test    Linux client/CLI + hub integration tests
   bash scripts/dev.sh verify         fmt-check + lint + test
   bash scripts/dev.sh build          Release hub (gnu host, target-wsl/release/radrust-hub)
   bash scripts/dev.sh build-static   Static musl release hub
@@ -110,6 +113,9 @@ case "$TASK" in
   check) cargo_run check --locked --no-default-features --features hub --lib --bin radrust-hub --example linux-tun-peer ;;
   lint) cargo_run clippy --locked --no-default-features --features hub --lib --bin radrust-hub --examples -- -D warnings ;;
   test) cargo_run test --locked --no-default-features --features hub --lib --bin radrust-hub "$@" ;;
+  client-check) cargo_run check --locked --no-default-features --features client --lib --bin radrust-cli ;;
+  client-lint) cargo_run clippy --locked --no-default-features --features client --lib --bin radrust-cli -- -D warnings ;;
+  client-test) cargo_run test --locked --no-default-features --features client --lib --bin radrust-cli --test hub_integration "$@" ;;
   design-check) design_check ;;
   verify)
     design_check

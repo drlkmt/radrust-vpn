@@ -9,7 +9,7 @@ publish = false
 [features]
 default = ["hub", "client", "gui"]
 hub = []
-client = ["dep:ed25519-dalek", "dep:sha2", "dep:libloading"]
+client = ["dep:ed25519-dalek", "dep:sha2", "dep:libloading", "dep:libc"]
 gui = ["client", "dep:eframe", "dep:reqwest"]
 
 [lib]
@@ -50,6 +50,7 @@ tokio = { version = "1.40", features = ["rt-multi-thread", "macros", "net", "tim
 ed25519-dalek = { version = "2", features = ["rand_core"], optional = true }
 eframe = { version = "=0.31.1", default-features = false, features = ["glow", "default_fonts"], optional = true }
 sha2 = { version = "0.10", optional = true }
+libc = { version = "0.2", optional = true }
 
 # Windows-only client/GUI dependencies. The server binary radrust-hub builds
 # on Linux without compiling a GUI toolkit, Wintun loader or Ed25519 client code.

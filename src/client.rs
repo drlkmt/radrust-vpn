@@ -31,7 +31,7 @@ use crate::tls::{self, QUIC_SERVER_NAME};
 use crate::topology::{
     jitter_from_history, TopologyNeighbor, TopologyRoute, TOPOLOGY_REPORT_INTERVAL_MS,
 };
-use crate::tun::{WintunDevice, ADAPTER_NAME};
+use crate::tun::{TunDevice, ADAPTER_NAME};
 use crate::util::now_ms;
 use crate::web;
 
@@ -1070,15 +1070,19 @@ async fn run_session(
     }
 
     let (packets_tx, mut packets_rx) = mpsc::channel::<Vec<u8>>(PACKET_QUEUE);
-    let mut tun: Option<WintunDevice> = None;
+    let mut tun: Option<TunDevice> = None;
     if !profile.no_tun {
         let setup = tokio::task::spawn_blocking(move || {
-            WintunDevice::create(assigned_ip, prefix_len, mtu.min(2000), packets_tx)
+            TunDevice::create(assigned_ip, prefix_len, mtu.min(2000), packets_tx)
         })
         .await
         .map_err(|join| anyhow!("TUN setup task failed: {join}"));
         match setup {
-            Ok(Ok(device)) => tun = Some(device),
+            Ok(Ok(device)) => {
+                let adapter_name = device.adapter_name().to_string();
+                state.mutate(|s| s.tun.adapter_name = adapter_name).await;
+                tun = Some(device);
+            }
             Ok(Err(err)) => {
                 let message = format!("{err:#}");
                 state
@@ -1088,7 +1092,7 @@ async fn run_session(
                         s.last_error = Some(message);
                     })
                     .await;
-                return Err(err.context("creating Wintun virtual adapter"));
+                return Err(err.context("creating virtual TUN adapter"));
             }
             Err(err) => {
                 let message = format!("{err:#}");
@@ -1114,8 +1118,12 @@ async fn run_session(
     state.set_topology_transfer_error(None).await;
     state.set_topology(None).await;
     if tun_ready {
+        let adapter_name = tun
+            .as_ref()
+            .map(|device| device.adapter_name().to_string())
+            .unwrap_or_else(|| ADAPTER_NAME.to_string());
         eprintln!(
-            "[client] connected as {} ({assigned_ip}/{prefix_len}) - adapter {ADAPTER_NAME}, MTU {mtu}",
+            "[client] connected as {} ({assigned_ip}/{prefix_len}) - adapter {adapter_name}, MTU {mtu}",
             profile.display_name
         );
     } else {
@@ -2025,7 +2033,7 @@ pub async fn run_client_core(
     result
 }
 
-/// Run the client daemon: embedded dashboard, hub tunnel, optional Wintun
+/// Run the client daemon: embedded dashboard, hub tunnel, optional platform TUN
 /// adapter and automatic reconnects. Returns after shutdown or a fatal error.
 pub async fn run_client(profile: ClientProfile, state_dir: PathBuf) -> Result<()> {
     let invite = Invite::decode(&profile.invite)

@@ -1,6 +1,6 @@
 //! Real QUIC integration tests: loopback hub + two independent clients.
 //! No Wintun adapter is required; raw IPv4 packets exercise the data plane.
-#![cfg(windows)]
+#![cfg(any(windows, unix))]
 
 use std::net::Ipv4Addr;
 use std::time::Duration;
