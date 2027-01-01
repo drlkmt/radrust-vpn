@@ -22,8 +22,11 @@ const MOTION_ICON_SIZE: f32 = 16.0;
 const FILTER_CHEVRON_SIZE: f32 = 12.0;
 const MODAL_CHECK_CIRCLE_SIZE: f32 = 26.0;
 const MODAL_CHECK_SIZE: f32 = 16.0;
+#[cfg_attr(not(windows), allow(dead_code))]
 const UPDATER_ORBIT_SIZE: f32 = 32.0;
+#[cfg_attr(not(windows), allow(dead_code))]
 const UPDATER_SHIELD_SIZE: f32 = 18.0;
+#[cfg_attr(not(windows), allow(dead_code))]
 const UPDATER_STATUS_CHECK_SIZE: f32 = 16.0;
 const UPDATER_WARNING_INFO_SIZE: f32 = 14.0;
 const HUB_BOLT_SIZE: f32 = 28.0;
@@ -507,6 +510,7 @@ fn paint_roster_avatar(painter: &Painter, center: Pos2, diameter: f32, initials:
     painter.text(center, Align2::CENTER_CENTER, initials, mono_medium_font(size), color);
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn roster_kicker(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text.to_uppercase()).font(mono_medium_font(9.5)).color(TEXT_MUTED));
 }

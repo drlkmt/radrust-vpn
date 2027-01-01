@@ -176,6 +176,8 @@ impl RadRustApp {
             ui.add(egui::Label::new(label_regular("Имя увидят участники комнаты. Его можно изменить в настройках.", 10.5, TEXT_MUTED)).wrap());
             ui.add_space(10.0);
             let notice = wintun_page_notice(
+                &self.model.tun_backend,
+                &self.model.tun_detail,
                 self.model.can_wintun,
                 self.model.elevated,
                 false,
@@ -244,6 +246,7 @@ impl RadRustApp {
         let active_rooms = snapshots.len();
         let total_rooms = networks.len();
         let can_wintun = self.model.can_wintun;
+        let tun_backend = self.model.tun_backend.clone();
         Self::page_panel(ctx, |ui| {
             if roster_page_header(ui, "Сведения о комнате") { back = true; }
             if networks.len() > 1 {
@@ -283,7 +286,9 @@ impl RadRustApp {
                 _ => None,
             });
             let tun = match snap.as_ref() {
-                Some(s) if s.tun.ready => format!("Wintun · {} · MTU {}", s.tun.adapter_name, s.mtu),
+                Some(s) if s.tun.ready => {
+                    format!("{} · {} · MTU {}", tun_backend, s.tun.adapter_name, s.mtu)
+                }
                 Some(s) if !s.tun.requested => "Отключён (без IP-трафика)".to_string(),
                 Some(_) => "Не активен".to_string(),
                 None => "Не запущен".to_string(),
@@ -331,7 +336,12 @@ impl RadRustApp {
                     }
                     if let Some(s) = &snap {
                         if !s.tun.requested {
-                            roster_message(ui, "В этой комнате Wintun не активен: доступны только участники без IP-трафика. Виртуальный адаптер получает первая подключённая комната (или нет прав администратора).", RosterMessageKind::Info);
+                            let message = if tun_backend == "Wintun" {
+                                "В этой комнате Wintun не активен: доступны только участники без IP-трафика. Виртуальный адаптер получает первая подключённая комната (или нет прав администратора)."
+                            } else {
+                                "В этой комнате VPN-адаптер не активен: доступны только участники без IP-трафика. Виртуальный адаптер получает первая подключённая комната (или нет прав/helper)."
+                            };
+                            roster_message(ui, message, RosterMessageKind::Info);
                             ui.add_space(6.0);
                         }
                         if let Some(error) = s.last_error.as_deref() {
@@ -341,7 +351,12 @@ impl RadRustApp {
                     }
                     if !can_wintun {
                         ui.add_space(2.0);
-                        roster_message(ui, "Wintun недоступен в текущем запуске: доступны только участники без IP-трафика.", RosterMessageKind::Info);
+                        let message = if tun_backend == "Wintun" {
+                            "Wintun недоступен в текущем запуске: доступны только участники без IP-трафика."
+                        } else {
+                            "VPN-адаптер недоступен в текущем запуске: доступны только участники без IP-трафика."
+                        };
+                        roster_message(ui, message, RosterMessageKind::Info);
                     }
                 });
             roster_scroll_focus_ring(ui, scroll.id, scroll.inner_rect);
@@ -396,6 +411,8 @@ impl RadRustApp {
             ui.add(egui::Label::new(label_regular("Применяется к новым подключениям. Уже открытые комнаты сохраняют имя до переподключения.", 10.5, TEXT_MUTED)).wrap());
             ui.add_space(10.0);
             let notice = wintun_page_notice(
+                &self.model.tun_backend,
+                &self.model.tun_detail,
                 self.model.can_wintun,
                 self.model.elevated,
                 true,
@@ -457,6 +474,13 @@ impl RadRustApp {
         let mut back = false;
         let mut close = false;
         let mut license = false;
+        let tun_backend = self.model.tun_backend.clone();
+        let license_label = if tun_backend == "Wintun" {
+            "Лицензия Wintun"
+        } else {
+            "Лицензии компонентов"
+        };
+        let license_width = if tun_backend == "Wintun" { 152.0 } else { 180.0 };
         Self::page_panel(ctx, |ui| {
             if roster_page_header(ui, "О программе") { back = true; }
             let scroll_h = (ui.available_height() - 54.0).max(120.0);
@@ -482,13 +506,23 @@ impl RadRustApp {
                     ui.add_space(8.0);
                     ui.add(egui::Label::new(label_regular("Нативный многокомнатный VPN-клиент. Комнаты создаёт только отдельный CLI-сервер radrust-hub.", 11.5, TEXT_SECONDARY)).wrap());
                     ui.add_space(10.0);
+                    let interface_fact = if tun_backend == "Wintun" {
+                        "Интерфейс: egui / eframe, системный рендерер Windows."
+                    } else {
+                        "Интерфейс: egui / eframe, системный рендерер ОС."
+                    };
+                    let vpn_fact = if tun_backend == "Wintun" {
+                        "VPN: Wintun L3, IPv4, при запуске от имени администратора."
+                    } else {
+                        "VPN: системный TUN L3, IPv4 через helper или права root."
+                    };
                     let facts = [
-                        "Интерфейс: egui / eframe, системный рендерер Windows.",
+                        interface_fact,
                         "Комнаты: IP или домен CLI-сервера; можно подключиться к одной или ко всем сразу.",
                         "У каждой комнаты свои участники, виртуальный IP, RTT и статус P2P/relay.",
                         "Транспорт: QUIC + TLS 1.3. IP-трафик идёт напрямую P2P, при недоступности — через relay хаба.",
                         "Сертификат хаба закрепляется при первом добавлении; прямой пир доказывает ключ Ed25519.",
-                        "VPN: Wintun L3, IPv4, при запуске от имени администратора.",
+                        vpn_fact,
                     ];
                     for (i, line) in facts.iter().enumerate() {
                         ui.horizontal(|ui| {
@@ -518,7 +552,7 @@ impl RadRustApp {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                if roster_button_clicked(ui, 152.0, 34.0, "Лицензия Wintun", RosterButtonKind::Ghost, true) { license = true; }
+                if roster_button_clicked(ui, license_width, 34.0, license_label, RosterButtonKind::Ghost, true) { license = true; }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if roster_button_clicked(ui, 104.0, 34.0, "Закрыть", RosterButtonKind::Primary, true) { close = true; }
                 });
@@ -537,7 +571,14 @@ impl RadRustApp {
         let mut back = false;
         let mut close = false;
         Self::page_panel(ctx, |ui| {
-            if roster_page_header(ui, "Лицензия Wintun") { back = true; }
+            let heading = if cfg!(windows) {
+                "Лицензия Wintun"
+            } else {
+                "Лицензии компонентов"
+            };
+            if roster_page_header(ui, heading) { back = true; }
+            #[cfg(windows)]
+            {
             ui.add(egui::Label::new(label_regular(
                 format!("Официальный Wintun {} amd64 встроен в этот EXE без изменений", radrust::wintun_embedded::EMBEDDED_WINTUN_VERSION),
                 11.5,
@@ -575,6 +616,53 @@ impl RadRustApp {
                         });
                     roster_scroll_focus_ring(ui, scroll.id, scroll.inner_rect);
                 });
+            }
+            #[cfg(not(windows))]
+            {
+                let probe = radrust::tun::probe();
+                ui.add(egui::Label::new(label_regular(
+                    format!(
+                        "Платформенный TUN-адаптер ({}) использует системный интерфейс ОС; встроенных сторонних драйверов нет.",
+                        probe.backend.name()
+                    ),
+                    11.5,
+                    TEXT_SECONDARY,
+                )).wrap());
+                ui.add_space(8.0);
+                Frame::new()
+                    .fill(SURFACE_INPUT)
+                    .stroke(Stroke::new(1.0_f32, HAIRLINE))
+                    .corner_radius(CornerRadius::same(RADIUS_MEDIUM))
+                    .inner_margin(Margin::symmetric(10, 9))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(label_mono("TUN BACKEND", 9.5, TEXT_MUTED));
+                        ui.add_space(4.0);
+                        ui.add(egui::Label::new(
+                            RichText::new(probe.backend.name()).font(mono_font(10.0)).color(TEXT_PRIMARY)
+                        ).wrap());
+                    });
+                ui.add_space(8.0);
+                Frame::new()
+                    .fill(SURFACE_INPUT)
+                    .stroke(Stroke::new(1.0_f32, HAIRLINE))
+                    .corner_radius(CornerRadius::same(RADIUS_MEDIUM))
+                    .inner_margin(Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        let scroll_w = ui.available_width();
+                        let scroll = egui::ScrollArea::vertical()
+                            .id_salt("wintun_license_scroll")
+                            .max_height(230.0)
+                            .auto_shrink([false, true])
+                            .drag_to_scroll(false)
+                            .show(ui, |ui| {
+                                ui.set_width((scroll_w - 12.0).max(120.0));
+                                ui.add(egui::Label::new(label_regular(include_str!("../../../LICENSE"), 10.5, TEXT_SECONDARY)).wrap());
+                            });
+                        roster_scroll_focus_ring(ui, scroll.id, scroll.inner_rect);
+                    });
+            }
             let bottom = 34.0 + 16.0;
             let remaining = ui.available_height();
             ui.add_space((remaining - bottom - 4.0).max(8.0));

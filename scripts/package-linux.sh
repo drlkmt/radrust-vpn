@@ -12,9 +12,11 @@ TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 if [[ "$TARGET_DIR" != /* ]]; then TARGET_DIR="$ROOT/$TARGET_DIR"; fi
 OUT="$TARGET_DIR/linux-package"
 PKG="radrust-vpn_${VERSION}_${ARCH}"
-STAGE="$OUT/$PKG"
-rm -rf "$STAGE" "$OUT/$PKG.deb"
-mkdir -p "$STAGE"
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT
+STAGE="$WORK_DIR/$PKG"
+mkdir -p "$STAGE" "$OUT"
+rm -f "$OUT/$PKG.deb" "$OUT/$PKG.deb.sha256"
 
 cargo build --release --locked --no-default-features --features gui,tun-helper --bin radrust --bin radrust-cli --bin radrust-tun-helper
 install -Dm0755 "$TARGET_DIR/release/radrust" "$STAGE/usr/bin/radrust"

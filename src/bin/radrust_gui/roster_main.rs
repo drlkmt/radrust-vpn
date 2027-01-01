@@ -19,11 +19,22 @@ fn roster_hairline(ui: &mut Ui, width: f32, alpha: f32) {
 impl RadRustApp {
     fn profile_note(&self) -> String {
         if !self.model.can_wintun {
-            if !self.model.elevated {
+            if self.model.tun_backend != "Wintun" {
+                if self.model.elevated {
+                    format!(
+                        "VPN-адаптер недоступен: {}. Доступны участники без IP-трафика.",
+                        self.model.tun_detail
+                    )
+                } else {
+                    "VPN-адаптер недоступен: установите radrust-tun-helper или запустите с правами root. Доступны участники без IP-трафика.".to_string()
+                }
+            } else if !self.model.elevated {
                 "Запущено без прав администратора: доступны участники без IP-трафика. Для полноценного VPN перезапустите EXE от имени администратора.".to_string()
             } else {
                 "wintun.dll не найден рядом с EXE: доступны участники без IP-трафика.".to_string()
             }
+        } else if self.model.tun_backend != "Wintun" {
+            "VPN-адаптер включён: адаптер получит первая подключённая комната.".to_string()
         } else {
             "Wintun включён: адаптер получит первая подключённая комната.".to_string()
         }
@@ -858,7 +869,12 @@ impl RadRustApp {
                 if roster_clicked(ui, &forward) {
                     action = Some(PeerMenuChoice::Forwarding);
                 }
-                let _ = forward.on_hover_text("IPv4-эхо через data plane RadRust: P2P или relay; без Wintun/ОС");
+                let forward_hint = if self.model.tun_backend == "Wintun" {
+                    "IPv4-эхо через data plane RadRust: P2P или relay; без Wintun/ОС"
+                } else {
+                    "IPv4-эхо через data plane RadRust: P2P или relay; без VPN-адаптера/ОС"
+                };
+                let _ = forward.on_hover_text(forward_hint);
                 if display.route == DisplayRoute::Relay {
                     roster_menu_separator(ui);
                     let retry = roster_menu_item(ui, "Перепроверить P2P", None, true, false);
@@ -1099,7 +1115,12 @@ impl RadRustApp {
                     if !running {
                         let note = match diagnostic.kind {
                             DiagnosticKind::Ping => "RTT клиента RadRust по текущему маршруту. Это не ICMP.",
-                            DiagnosticKind::Forwarding => "Проверен путь RadRust (P2P/relay). Wintun и сеть ОС не тестируются.",
+                            DiagnosticKind::Forwarding if self.model.tun_backend == "Wintun" => {
+                                "Проверен путь RadRust (P2P/relay). Wintun и сеть ОС не тестируются."
+                            }
+                            DiagnosticKind::Forwarding => {
+                                "Проверен путь RadRust (P2P/relay). VPN-адаптер и сеть ОС не тестируются."
+                            }
                         };
                         ui.add(egui::Label::new(label_regular(note, 10.2, TEXT_MUTED)).wrap());
                     }

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "designRevision": 1,
+  "designRevision": 2,
   "changes": [
     {
       "id": "CB-001",
@@ -123,6 +123,16 @@
       "sources": [
         "FB-026",
         "Penpot #27"
+      ],
+      "status": "done"
+    },
+    {
+      "id": "CB-011",
+      "title": "Кроссплатформенные варианты текстов и лицензий (Windows / Linux / macOS)",
+      "area": "Все экраны → подписи TUN, лицензии, диагностика",
+      "sources": [
+        "Одобрение пользователя в чате 01.01.2027",
+        "design-spec CB-011"
       ],
       "status": "done"
     }

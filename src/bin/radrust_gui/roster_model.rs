@@ -189,32 +189,82 @@ struct WintunNotice {
     body: String,
 }
 
-fn wintun_page_notice(can_wintun: bool, elevated: bool, settings: bool) -> WintunNotice {
-    if can_wintun {
+fn wintun_page_notice(
+    backend: &str,
+    detail: &str,
+    can_tun: bool,
+    elevated: bool,
+    settings: bool,
+) -> WintunNotice {
+    let windows = backend == "Wintun";
+    if can_tun {
+        let (title, body) = if windows {
+            (
+                "Wintun будет использован автоматически",
+                "Запущено с правами администратора — доступен полноценный виртуальный LAN.",
+            )
+        } else {
+            (
+                "VPN-адаптер будет использован автоматически",
+                "VPN-адаптер готов — доступен полноценный виртуальный LAN.",
+            )
+        };
         WintunNotice {
             kind: WintunNoticeKind::Auto,
-            title: "Wintun будет использован автоматически",
-            body: "Запущено с правами администратора — доступен полноценный виртуальный LAN."
-                .to_string(),
+            title,
+            body: body.to_string(),
         }
     } else if elevated {
+        let (title, body) = if windows {
+            (
+                "Wintun недоступен",
+                "wintun.dll не найден рядом с EXE: сейчас доступны участники без IP-трафика."
+                    .to_string(),
+            )
+        } else {
+            (
+                "VPN-адаптер недоступен",
+                format!("{detail}: сейчас доступны участники без IP-трафика."),
+            )
+        };
         WintunNotice {
             kind: WintunNoticeKind::Warning,
-            title: "Wintun недоступен",
-            body: "wintun.dll не найден рядом с EXE: сейчас доступны участники без IP-трафика."
-                .to_string(),
+            title,
+            body,
         }
     } else if settings {
+        let (title, body) = if windows {
+            (
+                "Wintun недоступен без прав администратора",
+                "Wintun включается автоматически при запуске от имени администратора. Сейчас доступны участники и диагностика без IP-трафика; для полноценного VPN перезапустите EXE от имени администратора.".to_string(),
+            )
+        } else {
+            (
+                "VPN-адаптер недоступен без прав",
+                "VPN-адаптер включается автоматически после установки radrust-tun-helper или запуска с правами root. Сейчас доступны участники и диагностика без IP-трафика; для полноценного VPN установите helper (пакет RadRust) или запустите с правами root.".to_string(),
+            )
+        };
         WintunNotice {
             kind: WintunNoticeKind::Warning,
-            title: "Wintun недоступен без прав администратора",
-            body: "Wintun включается автоматически при запуске от имени администратора. Сейчас доступны участники и диагностика без IP-трафика; для полноценного VPN перезапустите EXE от имени администратора.".to_string(),
+            title,
+            body,
         }
     } else {
+        let (title, body) = if windows {
+            (
+                "Wintun недоступен без прав администратора",
+                "RadRust VPN запущено без прав администратора. Доступны участники и диагностика без IP-трафика. Для полноценного VPN закройте окно и запустите EXE от имени администратора.".to_string(),
+            )
+        } else {
+            (
+                "VPN-адаптер недоступен без прав",
+                "RadRust VPN запущено без прав для TUN. Доступны участники и диагностика без IP-трафика. Для полноценного VPN установите radrust-tun-helper (пакет RadRust) или запустите с правами root.".to_string(),
+            )
+        };
         WintunNotice {
             kind: WintunNoticeKind::Warning,
-            title: "Wintun недоступен без прав администратора",
-            body: "RadRust VPN запущено без прав администратора. Доступны участники и диагностика без IP-трафика. Для полноценного VPN закройте окно и запустите EXE от имени администратора.".to_string(),
+            title,
+            body,
         }
     }
 }
@@ -555,15 +605,43 @@ mod roster_model_tests {
 
     #[test]
     fn wintun_page_notices_match_the_approved_copy() {
-        let auto = wintun_page_notice(true, true, false);
+        let auto = wintun_page_notice("Wintun", "", true, true, false);
         assert_eq!(auto.kind, WintunNoticeKind::Auto);
         assert_eq!(auto.title, "Wintun будет использован автоматически");
         assert!(auto.body.contains("полноценный виртуальный LAN"));
-        let add = wintun_page_notice(false, false, false);
+        let add = wintun_page_notice("Wintun", "", false, false, false);
         assert_eq!(add.kind, WintunNoticeKind::Warning);
         assert_eq!(add.title, "Wintun недоступен без прав администратора");
         assert!(add.body.contains("закройте окно"));
-        let settings = wintun_page_notice(false, false, true);
+        let settings = wintun_page_notice("Wintun", "", false, false, true);
         assert!(settings.body.contains("перезапустите EXE"));
+        let linux_auto = wintun_page_notice(
+            "Linux TUN",
+            "готов через radrust-tun-helper",
+            true,
+            false,
+            false,
+        );
+        assert_eq!(linux_auto.kind, WintunNoticeKind::Auto);
+        assert_eq!(linux_auto.title, "VPN-адаптер будет использован автоматически");
+        let linux_warning = wintun_page_notice(
+            "Linux TUN",
+            "нужны права root",
+            false,
+            false,
+            false,
+        );
+        assert_eq!(linux_warning.title, "VPN-адаптер недоступен без прав");
+        assert!(linux_warning.body.contains("radrust-tun-helper"));
+        assert!(!linux_warning.title.contains("Wintun"));
+        let mac_settings = wintun_page_notice(
+            "macOS utun",
+            "нужен root",
+            false,
+            false,
+            true,
+        );
+        assert_eq!(mac_settings.title, "VPN-адаптер недоступен без прав");
+        assert!(mac_settings.body.contains("root"));
     }
 }

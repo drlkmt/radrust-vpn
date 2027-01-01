@@ -1,4 +1,4 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 //! Native multi-room desktop client for RadRust VPN.
 //!
 //! Hosting is intentionally absent here: only radrust-hub.exe on a VPS or
@@ -7,16 +7,18 @@
 //! view for the live room topology.
 
 use std::collections::HashSet;
+#[cfg(windows)]
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
+use eframe::egui::ScrollArea;
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, CursorIcon, FontData, FontDefinitions, FontFamily,
-    FontId, Frame, Id, Layout, Margin, Order, Painter, Pos2, Rect, Response, RichText, ScrollArea,
-    Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, Vec2, ViewportBuilder, ViewportCommand,
-    ViewportId,
+    FontId, Frame, Id, Layout, Margin, Order, Painter, Pos2, Rect, Response, RichText, Sense,
+    Shape, Stroke, StrokeKind, TextEdit, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId,
 };
 use radrust::client::{normalize_room_address, DEFAULT_HUB_PORT};
 use radrust::diagnostics::{DiagnosticKind, DiagnosticPhase, DiagnosticRoute, PeerDiagnostic};
@@ -38,7 +40,10 @@ include!("radrust_gui/roster_model.rs");
 include!("radrust_gui/topology_view.rs");
 include!("radrust_gui/roster_main.rs");
 include!("radrust_gui/roster_pages.rs");
+#[cfg(windows)]
 include!("radrust_gui/updater_view.rs");
+#[cfg(not(windows))]
+include!("radrust_gui/root_app.rs");
 
 fn peers_word(n: usize) -> &'static str {
     let n10 = n % 10;
@@ -831,11 +836,13 @@ impl eframe::App for RadRustApp {
     }
 }
 
+#[cfg(windows)]
 #[link(name = "user32")]
 extern "system" {
     fn MessageBoxW(hwnd: *mut c_void, text: *const u16, caption: *const u16, flags: u32) -> i32;
 }
 
+#[cfg(windows)]
 fn show_startup_error(message: &str) {
     let text: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
     let caption: Vec<u16> = "RadRust VPN"
@@ -852,6 +859,11 @@ fn show_startup_error(message: &str) {
     }
 }
 
+#[cfg(not(windows))]
+fn show_startup_error(message: &str) {
+    eprintln!("{message}");
+}
+
 fn radrust_icon() -> Arc<egui::IconData> {
     Arc::new(egui::IconData {
         rgba: include_bytes!("../../assets/radrust-icon-64.rgba").to_vec(),
@@ -861,6 +873,7 @@ fn radrust_icon() -> Arc<egui::IconData> {
 }
 
 fn main() -> eframe::Result<()> {
+    #[cfg(windows)]
     if radrust::updater::is_helper_invocation() {
         std::process::exit(radrust::updater::run_helper_cli());
     }
@@ -880,7 +893,13 @@ fn main() -> eframe::Result<()> {
     let result = eframe::run_native(
         "RadRust VPN",
         options,
-        Box::new(move |cc| Ok(Box::new(RootApp::new(UpdaterApp::new(cc))))),
+        Box::new(move |cc| {
+            #[cfg(windows)]
+            let app = RootApp::new(UpdaterApp::new(cc));
+            #[cfg(not(windows))]
+            let app = RootApp::new(cc);
+            Ok(Box::new(app))
+        }),
     );
     if let Err(err) = &result {
         show_startup_error(&format!("Не удалось открыть окно RadRust VPN:\n{err}"));

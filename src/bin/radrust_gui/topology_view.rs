@@ -602,6 +602,7 @@ fn paint_topology_tcp(
     live_snapshot: Option<&Snapshot>,
     handle: &GuiBackendHandle,
 ) {
+    let tun_backend = handle.model().tun_backend;
     let p = ui.painter_at(card);
     p.rect_filled(card, CornerRadius::same(RADIUS_MEDIUM), SURFACE_INPUT);
     p.rect_stroke(card, CornerRadius::same(RADIUS_MEDIUM), Stroke::new(1.0_f32, HAIRLINE), StrokeKind::Inside);
@@ -665,12 +666,27 @@ fn paint_topology_tcp(
             let (tcp, tcp_rx) = if !connected {
                 (Some(TcpProbeOutcome::NotRun("Комната не подключена.".into())), None)
             } else if !local_tun {
-                (Some(TcpProbeOutcome::NotRun("Нужен активный адаптер Wintun.".into())), None)
+                let reason = if tun_backend == "Wintun" {
+                    "Нужен активный адаптер Wintun."
+                } else {
+                    "Нужен активный VPN-адаптер."
+                };
+                (Some(TcpProbeOutcome::NotRun(reason.into())), None)
             } else if remote_tun != Some(true) {
                 (Some(TcpProbeOutcome::NotRun(if node.is_some_and(|n| n.telemetry) {
-                    "Удалённый клиент не подтвердил активный Wintun.".into()
+                    if tun_backend == "Wintun" {
+                        "Удалённый клиент не подтвердил активный Wintun."
+                    } else {
+                        "Удалённый клиент не подтвердил активный VPN-адаптер."
+                    }
+                    .into()
                 } else {
-                    "Удалённый клиент не сообщает готовность Wintun.".into()
+                    if tun_backend == "Wintun" {
+                        "Удалённый клиент не сообщает готовность Wintun."
+                    } else {
+                        "Удалённый клиент не сообщает готовность VPN-адаптера."
+                    }
+                    .into()
                 })), None)
             } else {
                 (None, Some(spawn_tcp_probe(peer_ip.to_string(), port)))

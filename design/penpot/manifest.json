@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "designVersion": "0.8.0",
-  "revision": 1,
+  "revision": 2,
   "status": "approved",
-  "approvedAt": "2026-12-29T21:31:14Z",
+  "approvedAt": "2027-01-01T17:13:55Z",
   "approvedBy": "drlkmt",
-  "approvalNote": "Утверждение текущего дизайна 0.8.0 после 26 решённых комментариев Penpot",
+  "approvalNote": "Кроссплатформенные варианты текстов и экрана лицензий для Linux/macOS (CB-011); Windows-вид revision 1 без изменений",
   "penpot": {
     "version": "2.20.1",
     "project": "RadRust VPN — Design 0.8.0",
@@ -26,11 +26,11 @@
     },
     "designSpecMarkdown": {
       "path": "design-spec.md",
-      "sha256": "da62f7a93a48536fecfa8f269d6caff9808a028902b9aa7409dd029d73b8fd29"
+      "sha256": "d02e7a88e722e4cd82cb0c984cae5165634bdc3ed92dacb25b70907ea036cde0"
     },
     "designSpecJson": {
       "path": "design-spec.json",
-      "sha256": "ced90e10ae733b981be6462e2a977f445dab5011eeaf971606bd23ed05ac7410"
+      "sha256": "dd88f855cf72e12a58e5ccad9f25c2958e01773ae9d80ea78a2b2f753f1d8f00"
     }
   },
   "inventory": {
