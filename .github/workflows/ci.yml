@@ -144,7 +144,7 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc pkg-config
+          sudo apt-get install -y --no-install-recommends gcc pkg-config libx11-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libgl1-mesa-dev libegl1-mesa-dev xvfb
 
       - name: Install Rust
         shell: bash
@@ -165,6 +165,41 @@ jobs:
       - name: Client and hub integration tests
         shell: bash
         run: cargo test --locked --no-default-features --features client,tun-helper --lib --bin radrust-cli --bin radrust-tun-helper --test hub_integration --no-fail-fast
+
+      - name: Clippy and tests (Linux GUI, warnings denied)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo clippy --locked --no-default-features --features gui,tun-helper --lib --bin radrust --bin radrust-cli --bin radrust-tun-helper -- -D warnings
+          cargo test --locked --no-default-features --features gui,tun-helper --lib --bin radrust --no-fail-fast
+
+      - name: Build Linux desktop package and smoke-test GUI
+        shell: bash
+        run: |
+          set -euo pipefail
+          CARGO_TARGET_DIR=target bash scripts/package-linux.sh
+          deb=target/linux-package/radrust-vpn_*_amd64.deb
+          sudo -n dpkg -i $deb
+          getcap /usr/libexec/radrust-vpn/radrust-tun-helper | grep -q 'cap_net_admin=ep'
+          radrust-cli doctor | grep -q 'готов через radrust-tun-helper'
+          mkdir -p /tmp/rr-runtime && chmod 700 /tmp/rr-runtime
+          set +e
+          env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE XDG_RUNTIME_DIR=/tmp/rr-runtime LIBGL_ALWAYS_SOFTWARE=1 timeout 5s xvfb-run -a /usr/bin/radrust > /tmp/radrust-gui.log 2>&1
+          code=$?
+          set -e
+          cat /tmp/radrust-gui.log
+          if [[ $code -ne 124 ]]; then echo "GUI did not stay alive for the smoke window (exit $code)" >&2; exit 1; fi
+          if grep -q 'Не удалось открыть окно' /tmp/radrust-gui.log; then exit 1; fi
+          grep -q 'backend=Linux TUN' /tmp/radrust-gui.log
+          grep -q 'can_create=true' /tmp/radrust-gui.log
+
+      - name: Upload Linux desktop package
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: linux-desktop-package
+          path: target/linux-package/*.deb
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Real Linux TUN integration test (root)
         shell: bash

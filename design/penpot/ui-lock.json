@@ -1,21 +1,12 @@
 {
   "schemaVersion": 1,
-  "designRevision": 1,
-  "generatedAt": "2026-12-30T11:42:42Z",
+  "designRevision": 2,
+  "generatedAt": "2027-01-01T17:25:29Z",
   "baseline": false,
   "lastApprovedRefs": [
-    "CB-001",
-    "CB-002",
-    "CB-003",
-    "CB-004",
-    "CB-005",
-    "CB-006",
-    "CB-007",
-    "CB-008",
-    "CB-009",
-    "CB-010"
+    "CB-011"
   ],
-  "note": "Release v0.9.1 metadata; approved Penpot design revision 1 (CB-001..CB-010)",
+  "note": "Revision 2 (CB-011): cross-platform TUN texts and license variants for Linux/macOS; Windows revision 1 unchanged",
   "files": {
     "assets/fonts/IBMPlexMono-Medium.ttf": "a9b4c49bb299e05b5f6c481e7fb5e78943d2793249a0c8874ab574a2d1ea6755",
     "assets/fonts/IBMPlexMono-Regular.ttf": "6a3412f058c7d8dfd9170c41e85ade48e5156ecb89356110ca57a0a27734af46",
@@ -26,7 +17,7 @@
     "assets/fonts/Onest-SemiBold.ttf": "030d1bae9b38f45a1d821bf9d76006450982b41c3ab96cd0c72960e01e674436",
     "assets/radrust-icon-64.rgba": "d102fdd123a76884713f70b4e1dc19a27a516c327fba9fe9773b81c3e34b4acf",
     "assets/radrust-icon.png": "1ecf9595a4cd1098ca55e1b687a24d6f0e48e336258aeef7c744a18ead9da294",
-    "docs/DESIGN.md": "e862d7962682ab4d5da182966ed093fd73d729a81e2e4ef87453ed0c7dfe297e",
+    "docs/DESIGN.md": "0ce9ebb0acf8085946abfc920c21c9458e14c2bfaf20293a456529b18a5bb412",
     "docs/screenshots/roster-about.png": "32fec1802b2ec1a1a9d76c82ed5a03319f258b23d46923dd0a12552c26b33903",
     "docs/screenshots/roster-add.png": "d836b9e29bb2853f072bdd7e77c34a31b2299cde53ac8101b58012ef463a4b99",
     "docs/screenshots/roster-delete-room.png": "b979b9d9bd4113ecf1b25404dbbaa2da5c544428023b5627f8cf3ade8501e3f3",
@@ -44,14 +35,15 @@
     "docs/screenshots/roster-updater.png": "5756c4cf4592fe92e29a9e29258ee2a75588fda2cbe3d85b48545eb8d0deca0b",
     "docs/screenshots/roster-wintun-license.png": "9cdedf5c0050b98e1dd736f6f846d2558e9c9d72c6ab4cfd33388f3eb04b97ee",
     "scripts/generate_icon.py": "657efb2f9828850c8d1a6daa92a09dcdedfa4cd7c2e1306d1174c04a5f084388",
-    "src/bin/radrust-gui.rs": "cf277eed2de888ce0f05100b5e29b410bd6b47c9ada218aa3f6191ddff0acd0e",
-    "src/bin/radrust_gui/roster_main.rs": "7a55b5f758fadb40ceb12f8b06eaf8ab77be56d0e51eac353bdde518a12f1666",
-    "src/bin/radrust_gui/roster_model.rs": "794df57afe82045b42f2d6b77477e86612bb4e45430e318b3f6aec4d260933d4",
-    "src/bin/radrust_gui/roster_pages.rs": "e564bf6ba69b5e3a2900a5dd7df56258e7132ab40edad0e912d94839fc460915",
-    "src/bin/radrust_gui/roster_widgets.rs": "15fac8bbbed471a082631b818adad7cf0a5b20ae1f7583c9660fd9f4b96ecfe1",
+    "src/bin/radrust-gui.rs": "cbccba9f672f02db607c10790c1ef3a530f668373e5b9bfad9fae22c65a49c16",
+    "src/bin/radrust_gui/root_app.rs": "36632801b15c361441281e53d97c931d8b43367c766c3786a81a8917c87ced14",
+    "src/bin/radrust_gui/roster_main.rs": "7ec34eb503d0a47a607f2ba5733bef480cfab1d5f28d107689ff454206609b72",
+    "src/bin/radrust_gui/roster_model.rs": "4b1626c9ff48555868ab74a4387e73f5d8ba0ffa26261bbc0a6588631d3b5de7",
+    "src/bin/radrust_gui/roster_pages.rs": "945a73e61ade8eea6e2b9aa705c839b6a91e2a239e02e476d396c417f4dae327",
+    "src/bin/radrust_gui/roster_widgets.rs": "3aabda88d633f345d8ab64a1a6c5a40e60899c14c5ae79c0eebed0144c07c3fc",
     "src/bin/radrust_gui/theme.rs": "da973a7fafa12449e4797e8101379d8b547a9f08a035d79fdb262a59f06c60d0",
     "src/bin/radrust_gui/theme_tests.rs": "88ec809a940c7ade727e8494a50c9e9d29777a220e5c58d66d0c4a7fa1761e1a",
-    "src/bin/radrust_gui/topology_view.rs": "c32e1e87fbdf398f9ad5e5c8cc8cc76fbf573cd46f47027d0b4a775ca74294ac",
+    "src/bin/radrust_gui/topology_view.rs": "c1858bc60d72f68d0abb908c7f75c15796183aefe7e22b7be4ab8781559b2294",
     "src/bin/radrust_gui/updater_view.rs": "952e06d6d540036adc3b39d64d0c44079d27ddec355ec3dd65fc8a9a033b88e7"
   }
 }

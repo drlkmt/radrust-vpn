@@ -200,5 +200,21 @@
       "hubBolt": 28
     },
     "note": "Все иконки — с корректным viewBox; bounding box не пересекается с текстом; центр ±0.5–1 px."
+  },
+  "platformVariants": {
+    "revision": 2,
+    "approvedBy": "drlkmt",
+    "change": "CB-011",
+    "windows": "Тексты и экран «Лицензия Wintun» revision 1 сохраняются без изменений.",
+    "unix": {
+      "adapterTerm": "VPN-адаптер",
+      "backendLabels": [
+        "Linux TUN",
+        "macOS utun"
+      ],
+      "licenseScreen": "Лицензии компонентов",
+      "licenseText": "Платформенный TUN использует системный интерфейс ОС; встроенных сторонних драйверов нет. RadRust VPN распространяется по лицензии MIT.",
+      "notices": "Предупреждения и подсказки используют нейтральные формулировки и platform-specific backend; геометрия, цвета, шрифты и иконки не меняются."
+    }
   }
 }

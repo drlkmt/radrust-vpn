@@ -12,9 +12,11 @@ TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 if [[ "$TARGET_DIR" != /* ]]; then TARGET_DIR="$ROOT/$TARGET_DIR"; fi
 OUT="$TARGET_DIR/linux-package"
 PKG="radrust-vpn_${VERSION}_${ARCH}"
-STAGE="$OUT/$PKG"
-rm -rf "$STAGE" "$OUT/$PKG.deb"
-mkdir -p "$STAGE"
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT
+STAGE="$WORK_DIR/$PKG"
+mkdir -p "$STAGE" "$OUT"
+rm -f "$OUT/$PKG.deb" "$OUT/$PKG.deb.sha256"
 
 cargo build --release --locked --no-default-features --features gui,tun-helper --bin radrust --bin radrust-cli --bin radrust-tun-helper
 install -Dm0755 "$TARGET_DIR/release/radrust" "$STAGE/usr/bin/radrust"
@@ -32,7 +34,7 @@ Section: net
 Priority: optional
 Architecture: $ARCH
 Maintainer: RadRust Maintainer <dev@radrust.local>
-Depends: libc6, libgcc-s1, libcap2-bin, libx11-6, libxkbcommon0, libwayland-client0, libgl1, libegl1
+Depends: libc6, libgcc-s1, libcap2-bin, libx11-6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libgl1, libegl1
 Description: Self-hosted encrypted virtual LAN client
  RadRust VPN is a self-hosted encrypted virtual LAN built on QUIC/TLS 1.3.
  The Debian package installs the GUI, CLI and the narrow radrust-tun-helper
