@@ -2,6 +2,27 @@
 
 Формат основан на Keep a Changelog; версии следуют Semantic Versioning.
 
+## [Unreleased]
+
+### Added
+
+- **Кроссплатформенный TUN-слой:** общий `TunDevice`/`TunProbe` (`src/tun.rs`), Windows Wintun сохранён без изменений; Linux `/dev/net/tun` (ioctl, `IFF_TUN | IFF_NO_PI`), macOS `utun` с AF_INET-фреймингом. Протокол v2 не менялся.
+- **Linux-клиент и helper:** GUI/CLI для Linux x64, `radrust-tun-helper` с файловой capability `cap_net_admin+ep` и передачей TUN fd через Unix-socket/`SCM_RIGHTS`; `.deb`-пакет (GUI, CLI, helper, desktop entry) и переносимый tar.gz; `radrust-cli doctor/licenses` понимают платформенный TUN.
+- **macOS-код:** `utun` + LaunchDaemon helper (Unix-socket, keepalive, очистка маршрута), GUI/CLI/helper собираются и тестируются в CI. macOS-релизные ассеты временно не публикуются (release job отключён).
+- **Design revision 2 (CB-011):** платформенные варианты текстов для Linux/macOS («VPN-адаптер», «Лицензии компонентов»); Windows-вид и скриншоты revision 1 сохранены. `ui-lock.json` расширен до 37 файлов, включая `root_app.rs`.
+- **Cargo-фичи `hub`/`client`/`gui`/`tun-helper`:** Linux-хаб собирается `--no-default-features --features hub` без GUI-зависимостей; CI проверяет изоляцию зависимостей и собирает Linux desktop-пакет с установкой/helper/Xvfb smoke, а macOS job проверяет клиент/хаб без публикации.
+- **Windows E2E самообновления:** `tests/updater_e2e.rs` с реальным helper-процессом, fake-транспортом, PE-фикстурами, откатом и таймаутами; `updater.rs` получил тестируемые точки входа и `--no-error-dialog` для неинтерактивных тестов.
+- **Linux desktop-ассеты в release workflow:** `radrust-vpn-v<version>-linux-x64.deb` и `radrust-vpn-v<version>-linux-x64.tar.gz` (будут опубликованы в следующем теге).
+
+### Changed
+
+- **README, ARCHITECTURE, DEVELOPMENT, AGENTS** приведены в соответствие с кроссплатформенным кодом, фичами Cargo и отключением macOS-релизов.
+- **Релизная матрица:** Windows- и Linux-ассеты (включая Linux desktop) публикуются; macOS job и ассеты убраны из `release.yml` по решению пользователя.
+
+### Security / Known issues
+
+- Остаются известные `cargo audit` замечания: `curve25519-dalek 4.1.3` (RUSTSEC-2026-0620, только nightly AVX-512 backend) и `ttf-parser 0.25.1` (RUSTSEC-2026-0192, unmaintained через egui 0.31.1). Планируются отдельные задачи по обновлению/оценке.
+
 ## [0.9.1] — 2026-12-30
 
 ### Fixed

@@ -2,7 +2,7 @@
 name = "radrust-vpn"
 version = "0.9.1"
 edition = "2021"
-description = "Self-hosted encrypted virtual LAN with Windows clients and a cross-platform CLI hub, written in Rust"
+description = "Self-hosted encrypted virtual LAN with Windows/Linux clients and a cross-platform CLI hub, written in Rust"
 license = "MIT"
 publish = false
 
