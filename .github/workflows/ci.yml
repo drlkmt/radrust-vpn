@@ -214,7 +214,7 @@ jobs:
           sudo -n "$test_bin" tun::linux::tests::linux_tun_roundtrips_ipv4_packets_and_cleans_up --ignored --nocapture
 
   macos-portable:
-    name: macOS portable hub
+    name: macOS build (not released)
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
