@@ -34,7 +34,7 @@ Section: net
 Priority: optional
 Architecture: $ARCH
 Maintainer: RadRust Maintainer <dev@radrust.local>
-Depends: libc6, libgcc-s1, libcap2-bin, libx11-6, libxkbcommon0, libwayland-client0, libgl1, libegl1
+Depends: libc6, libgcc-s1, libcap2-bin, libx11-6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libgl1, libegl1
 Description: Self-hosted encrypted virtual LAN client
  RadRust VPN is a self-hosted encrypted virtual LAN built on QUIC/TLS 1.3.
  The Debian package installs the GUI, CLI and the narrow radrust-tun-helper
