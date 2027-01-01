@@ -119,16 +119,17 @@ GUI на Linux не запускает Windows self-update gate; обновле�
 | Linux hub (`scripts\dev.cmd linux verify`) | **успешно** в CI/WSL: fmt-check, clippy `-D warnings` хаба, **40/40** переносимых unit-тестов, статический musl-хаб (`statically linked`) |
 | Linux client/GUI/package (CI `linux-client`) | **успешно**: clippy/тесты client+helper (57 + 1 ignored), GUI (58 lib + 14 GUI), hub_integration (5/5), сборка/установка `.deb`, `cap_net_admin`, `radrust-cli doctor`, Xvfb GUI smoke; реальный TUN-тест под root |
 | macOS (`macOS build (not released)`) | **успешно** на PR #31/#32: clippy, тесты GUI/клиента/helper, release-сборка и hub; релизные ассеты macOS временно не публикуются |
-| `scripts\dev.cmd audit` | **найдено**: `curve25519-dalek 4.1.3` advisory и `ttf-parser 0.25.1` unmaintained; разбор ниже, исправление — отдельная задача |
+| `scripts\dev.cmd audit` | **0 уязвимостей, 2 unmaintained-предупреждения**: `ttf-parser 0.25.1` (RUSTSEC-2026-0192) и `paste 1.0.15` (RUSTSEC-2024-0436); RUSTSEC-2026-0620 для `curve25519-dalek` закрыт обновлением до `ed25519-dalek 3.0.0`/`curve25519-dalek 5.1.1`; разбор ниже |
 
 ### Что показал аудит зависимостей
 
-`cargo audit` просмотрел 343 crate-зависимости из `Cargo.lock` по 1691 advisory:
+`cargo audit 0.23.0` по `Cargo.lock` просмотрел 421 crate-зависимость по 1728 advisory: **0 уязвимостей**, два предупреждения `unmaintained`:
 
-1. **RUSTSEC-2026-0620 — `curve25519-dalek 4.1.3`** (pull-through `ed25519-dalek 2.2.0`), категория crypto-failure, исправлено в `>=5.1.0`. Официальный advisory: ошибка только AVX-512 backend; для версии 4.1.3 он включается лишь при сборке **nightly** на CPU с AVX-512. Наши Windows GUI/CLI и Linux hub собраны stable 1.101.0, поэтому этот backend не активируется. Практический вывод: не собирать криптоклиент nightly/`-C target-cpu=native` до обновления; в бэклоге — обновить `ed25519-dalek` до ветки на `curve25519-dalek >=5.1.0` (актуальный `ed25519-dalek 3.0.0`) и перепроверить P2P-подписи/тесты. Автоматически менять криптографическую зависимость в рамках настройки среды не стали.
-2. **RUSTSEC-2026-0192 — `ttf-parser 0.25.1` помечен unmaintained**, тянется через `owned_ttf_parser → ab_glyph → epaint → egui 0.31.1`. Это предупреждение о сопровождении, не подтверждённая уязвимость; исправленной версии в текущей линии нет. Следить при обновлении egui.
+1. **RUSTSEC-2026-0620 — закрыт.** `ed25519-dalek` обновлён 2.2.0 → 3.0.0, `curve25519-dalek` 4.1.3 → 5.1.1 (исправлено в `>=5.1.0`). Генерация P2P-ключа переведена на `OsRng` + `SigningKey::from_bytes`; Ed25519-подписи и протокол v2 не менялись. P2P regression-тест и клиентские тесты проходят.
+2. **RUSTSEC-2026-0192 — `ttf-parser 0.25.1` помечен unmaintained**, тянется через `owned_ttf_parser → ab_glyph → epaint → egui 0.31.1`. Это предупреждение о сопровождении, не подтверждённая уязвимость. По данным crates.io `egui`/`eframe 0.38.1` перешли на `font-types`/`egui_system_font_provider` и не тянут `ttf-parser`, но обновление GUI с 0.31.1 затрагивает design-locked файлы и требует отдельной согласованной визуальной регрессии и обновления lock.
+3. **RUSTSEC-2024-0436 — `paste 1.0.15` помечен unmaintained** (нет поддерживаемой замены), присутствует в `Cargo.lock` через `metal → wgpu-hal → wgpu/egui-wgpu → eframe 0.31.1`. На Linux-сборках эта macOS-цепочка не компилируется, но `cargo audit` проверяет lockfile целиком. Уйдёт при отдельном обновлении egui/eframe (0.38.1 уже не использует `ttf-parser`; проверить `wgpu`/`metal` при миграции).
 
-Поэтому `scripts\dev.cmd audit` сейчас честно завершается кодом 1; это не ошибка установки, а известный остаточный риск. Игнорировать advisory в конфиге аудита без устранения причины не стали.
+Поэтому `scripts\dev.cmd audit` сейчас честно завершается кодом 1 из-за двух `unmaintained`-предупреждений; это не ошибка установки, а известный остаточный долг. Игнорировать advisory в конфиге аудита без устранения причины не стали.
 
 ## Полезные переменные и ограничения
 

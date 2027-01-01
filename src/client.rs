@@ -649,6 +649,13 @@ fn direct_auth_payload(vip: &str, peer_vip: &str, nonce: &str) -> Vec<u8> {
     format!("radrust-p2p-auth-v1|{vip}|{peer_vip}|{nonce}").into_bytes()
 }
 
+fn generate_p2p_signing_key() -> SigningKey {
+    use rand::RngCore;
+    let mut seed = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut seed);
+    SigningKey::from_bytes(&seed)
+}
+
 fn p2p_candidate_from_peer(
     peer: &crate::protocol::PeerInfo,
     own_ip: Ipv4Addr,
@@ -969,7 +976,7 @@ async fn run_session(
     // Ephemeral direct-link identity: Ed25519 proves room membership to the
     // responder, self-signed TLS certificate authenticates the responder to us.
     let direct_identity = tls::TlsIdentity::generate().context("generating P2P TLS identity")?;
-    let direct_key = Arc::new(SigningKey::generate(&mut rand::rngs::OsRng));
+    let direct_key = Arc::new(generate_p2p_signing_key());
     let offered_pubkey =
         p2p_enabled.then(|| crate::util::hex_encode(direct_key.verifying_key().as_bytes()));
     let offered_cert = p2p_enabled.then(|| URL_SAFE_NO_PAD.encode(&direct_identity.cert_der));
@@ -2152,7 +2159,7 @@ mod room_address_tests {
 
     #[test]
     fn p2p_signature_binds_identity_addresses_and_nonce() {
-        let key = SigningKey::generate(&mut rand::rngs::OsRng);
+        let key = generate_p2p_signing_key();
         let payload = direct_auth_payload("10.66.0.2", "10.66.0.1", "nonce-123");
         let signature = key.sign(&payload);
         assert!(key.verifying_key().verify(&payload, &signature).is_ok());
