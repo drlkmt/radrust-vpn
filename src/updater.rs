@@ -997,6 +997,62 @@ mod tests {
         assert!(validate_pe(&bad).is_err());
     }
     #[test]
+    fn manifest_selects_windows_exe_among_linux_release_assets() {
+        let bytes = pe();
+        let sha = hex_lower(&Sha256::digest(&bytes));
+        let linux_sha = "a".repeat(64);
+        let other_sha = "b".repeat(64);
+        let exe = "radrust-v0.10.0-windows-x64.exe";
+        let manifest_name = "SHA256SUMS-v0.10.0.txt";
+        let manifest = [
+            format!("{linux_sha} *radrust-hub-v0.10.0-linux-x64"),
+            format!("{linux_sha} *radrust-hub-v0.10.0-linux-x64.tar.gz"),
+            format!("{linux_sha} *radrust-vpn-v0.10.0-linux-x64.deb"),
+            format!("{linux_sha} *radrust-vpn-v0.10.0-linux-x64.tar.gz"),
+            format!("{other_sha} *radrust-cli-v0.10.0-windows-x64.exe"),
+            format!("{other_sha} *radrust-hub-v0.10.0-windows-x64.exe"),
+            format!("{sha} *{exe}"),
+        ]
+        .join("\n")
+            + "\n";
+        assert_eq!(manifest_sha256(manifest.as_bytes(), exe).unwrap(), sha);
+        let api = serde_json::to_vec(&serde_json::json!({
+            "tag_name": "v0.10.0",
+            "draft": false,
+            "prerelease": false,
+            "assets": [
+                {"name": "radrust-hub-v0.10.0-linux-x64.tar.gz", "size": 100, "state": "uploaded", "digest": format!("sha256:{linux_sha}"), "browser_download_url": format!("{RELEASE_PREFIX}v0.10.0/radrust-hub-v0.10.0-linux-x64.tar.gz")},
+                {"name": "radrust-vpn-v0.10.0-linux-x64.deb", "size": 100, "state": "uploaded", "digest": format!("sha256:{linux_sha}"), "browser_download_url": format!("{RELEASE_PREFIX}v0.10.0/radrust-vpn-v0.10.0-linux-x64.deb")},
+                {"name": "radrust-cli-v0.10.0-windows-x64.exe", "size": 100, "state": "uploaded", "digest": format!("sha256:{other_sha}"), "browser_download_url": format!("{RELEASE_PREFIX}v0.10.0/radrust-cli-v0.10.0-windows-x64.exe")},
+                {"name": "radrust-hub-v0.10.0-windows-x64.exe", "size": 100, "state": "uploaded", "digest": format!("sha256:{other_sha}"), "browser_download_url": format!("{RELEASE_PREFIX}v0.10.0/radrust-hub-v0.10.0-windows-x64.exe")},
+                {"name": exe, "size": bytes.len(), "state": "uploaded", "digest": format!("sha256:{sha}"), "browser_download_url": format!("{RELEASE_PREFIX}v0.10.0/{exe}")},
+                {"name": manifest_name, "size": manifest.len(), "state": "uploaded", "digest": format!("sha256:{}", hex_lower(&Sha256::digest(manifest.as_bytes()))), "browser_download_url": format!("{RELEASE_PREFIX}v0.10.0/{manifest_name}")}
+            ]
+        }))
+        .unwrap();
+        let info = match evaluate_release(Version::parse_tag("v0.9.1").unwrap(), &api).unwrap() {
+            CheckOutcome::Required(info) => info,
+            _ => panic!("expected required update"),
+        };
+        assert!(info.asset_url.ends_with(&format!("/{exe}")));
+        assert!(info.manifest_url.ends_with(&format!("/{manifest_name}")));
+        assert_eq!(info.expected_sha256, sha);
+        let mut fake = Fake {
+            api,
+            bytes: Vec::new(),
+            manifest: manifest.into_bytes(),
+            downloads: 0,
+            max_seen: 0,
+        };
+        let info = match check_latest(&mut fake, Version::parse_tag("v0.9.1").unwrap()).unwrap() {
+            CheckOutcome::Required(info) => info,
+            _ => panic!("expected required update"),
+        };
+        assert!(info.asset_url.ends_with(&format!("/{exe}")));
+        assert_eq!(info.expected_sha256, sha);
+        assert_eq!(fake.downloads, 0);
+    }
+    #[test]
     fn download_requires_exact_size_hash_and_pe() {
         let source = pe();
         let api = release("v0.7.0", &source);

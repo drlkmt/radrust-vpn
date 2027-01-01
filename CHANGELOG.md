@@ -2,7 +2,7 @@
 
 Формат основан на Keep a Changelog; версии следуют Semantic Versioning.
 
-## [Unreleased]
+## [0.10.0] — 2027-01-01
 
 ### Added
 
@@ -12,16 +12,17 @@
 - **Design revision 2 (CB-011):** платформенные варианты текстов для Linux/macOS («VPN-адаптер», «Лицензии компонентов»); Windows-вид и скриншоты revision 1 сохранены. `ui-lock.json` расширен до 37 файлов, включая `root_app.rs`.
 - **Cargo-фичи `hub`/`client`/`gui`/`tun-helper`:** Linux-хаб собирается `--no-default-features --features hub` без GUI-зависимостей; CI проверяет изоляцию зависимостей и собирает Linux desktop-пакет с установкой/helper/Xvfb smoke, а macOS job проверяет клиент/хаб без публикации.
 - **Windows E2E самообновления:** `tests/updater_e2e.rs` с реальным helper-процессом, fake-транспортом, PE-фикстурами, откатом и таймаутами; `updater.rs` получил тестируемые точки входа и `--no-error-dialog` для неинтерактивных тестов.
-- **Linux desktop-ассеты в release workflow:** `radrust-vpn-v<version>-linux-x64.deb` и `radrust-vpn-v<version>-linux-x64.tar.gz` (будут опубликованы в следующем теге).
+- **Linux desktop-ассеты в release workflow:** `radrust-vpn-v<version>-linux-x64.deb` и `radrust-vpn-v<version>-linux-x64.tar.gz` — публикуются в этом релизе.
 
 ### Changed
 
 - **README, ARCHITECTURE, DEVELOPMENT, AGENTS** приведены в соответствие с кроссплатформенным кодом, фичами Cargo и отключением macOS-релизов.
 - **Релизная матрица:** Windows- и Linux-ассеты (включая Linux desktop) публикуются; macOS job и ассеты убраны из `release.yml` по решению пользователя.
+- **Регрессионный тест обновлятора:** `SHA256SUMS` с Windows- и Linux-ассетами проверяет выбор именно Windows EXE (`manifest_sha256`/`evaluate_release`/`check_latest`).
 
 ### Security / Known issues
 
-- Остаются известные `cargo audit` замечания: `curve25519-dalek 4.1.3` (RUSTSEC-2026-0620, только nightly AVX-512 backend) и `ttf-parser 0.25.1` (RUSTSEC-2026-0192, unmaintained через egui 0.31.1). Планируются отдельные задачи по обновлению/оценке.
+- Остаются известные `cargo audit` замечания: `curve25519-dalek 4.1.3` (RUSTSEC-2026-0620, только nightly AVX-512 backend) и `ttf-parser 0.25.1` (RUSTSEC-2026-0192, unmaintained через egui 0.31.1). Обновление зависимостей отслеживается отдельно; stable-сборки проекта затронуты не были.
 
 ## [0.9.1] — 2026-12-30
 
