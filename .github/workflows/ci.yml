@@ -261,6 +261,21 @@ jobs:
           cargo build --release --locked --no-default-features --features hub --bin radrust-hub
           file target/release/radrust-hub
 
+      - name: Clippy (macOS client, GUI and helper, warnings denied)
+        shell: bash
+        run: cargo clippy --locked --no-default-features --features gui,tun-helper --lib --bin radrust --bin radrust-cli --bin radrust-tun-helper -- -D warnings
+
+      - name: macOS client, GUI and helper tests
+        shell: bash
+        run: cargo test --locked --no-default-features --features gui,tun-helper --lib --bin radrust --test hub_integration --no-fail-fast
+
+      - name: Build macOS desktop binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --no-default-features --features gui,tun-helper --bin radrust --bin radrust-cli --bin radrust-tun-helper
+          file target/release/radrust target/release/radrust-cli target/release/radrust-tun-helper
+
   design-integrity:
     name: Design bundle and approval gate
     runs-on: ubuntu-latest

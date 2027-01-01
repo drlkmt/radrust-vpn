@@ -80,6 +80,20 @@
 
 `tests/updater_e2e.rs` проверяет реальную транзакцию обновления: `Fake`-транспорт проходит через production `check_latest` и `download_verified_at`, затем настоящий `radrust.exe` запускается как helper (`--apply-update`) и заменяет тестовый EXE через Windows API. Покрыты успешная замена с перезапуском, откат при быстром падении новой версии, отказы валидации и таймауты. Тесты работают во временном `CARGO_TARGET_TMPDIR`, передают helper изолированный `LOCALAPPDATA` через окружение дочернего процесса, используют минимальные PE-фикстуры вместо GUI и не трогают установленный клиент или реальный `%LOCALAPPDATA%\RadRustVPN\updater`. Флаг `--no-error-dialog` у helper только заменяет модальный `MessageBoxW` на stderr для тестов; production-запуск его не передаёт.
 
+### Кроссплатформенный Linux-клиент, helper и `.deb`
+
+Linux-клиент и CLI собираются из WSL/Ubuntu (не смешивая target с Windows):
+
+```bash
+bash scripts/dev.sh client-lint   # clippy client/CLI/helper
+bash scripts/dev.sh client-test   # lib + CLI + helper + hub_integration
+# реальный TUN-тест под root (нужен /dev/net/tun):
+sudo -n target-wsl/debug/build/.../src/lib test binary tun::linux::tests::linux_tun_roundtrips_ipv4_packets_and_cleans_up --ignored
+# GUI + .deb (в WSL установить gcc pkg-config libx11-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libgl1-mesa-dev libegl1-mesa-dev):
+CARGO_TARGET_DIR=target-wsl bash scripts/package-linux.sh
+```
+
+GUI на Linux не запускает Windows self-update gate; обновление идёт через `.deb`/страницу релизов. `radrust-tun-helper` в `.deb` устанавливается root-owned с `cap_net_admin+ep`; GUI остаётся непривилегированным. На macOS helper устанавливается LaunchDaemon-плистом `packaging/macos/com.drlkmt.radrust.tun-helper.plist` (подпись/нотаризация `.pkg` — отдельный этап).
 ### VS Code
 
 Откройте папку `radrust-vpn` (не весь родительский workspace) как рабочую. Расширения предложит `.vscode/extensions.json`; rust-analyzer использует `clippy -D warnings`, а `rust-analyzer.exe` доступен в `.cargo\bin`. Задачи: `Terminal → Run Task… → RadRust: …` (`verify` и `test` — группы по умолчанию). Отладка: `RadRust: debug Windows GUI` (изолированный профиль `target/dev-gui-profile`, без прав администратора) и `RadRust: debug hub (loopback dev room)` на `127.0.0.1:42891` с state в `target/dev-hub-state`. Отладочные сборки могут включать тестовые хуки; релизные — нет.

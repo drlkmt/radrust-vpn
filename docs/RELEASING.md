@@ -4,7 +4,7 @@
 
 ## Схема
 
-- `.github/workflows/ci.yml` запускается на push/pull request в `main`: Windows GNU (fmt, clippy `-D warnings`, тесты, release-сборка) и Linux musl (fmt, clippy/тесты переносимого ядра, статический хаб).
+- `.github/workflows/ci.yml` запускается на push/pull request в `main`: Windows GNU (fmt, clippy `-D warnings`, тесты, release-сборка), Linux musl (переносимое ядро и статический хаб), Linux client (CLI/helper/GUI, тесты, сборка и smoke-проверка `.deb`) и macOS (хаб + сборка/тесты GUI и helper).
 - `.github/workflows/release.yml` запускается только тегом `v*.*.*`: проверяет соответствие версии `Cargo.toml`, наличие заметок и то, что тег указывает на текущий `main`; повторяет проверки, собирает версионированные ассеты, создаёт draft, считает SHA-256 и только затем публикует релиз.
 - Workflow использует только штатный эфемерный `GITHUB_TOKEN`. Долгоживущие PAT, SSH-ключи и пароли в репозиторий, Secrets или workflow не добавляются.
 
@@ -23,14 +23,17 @@ git push origin v0.2.0
 ```
 
 7. Наблюдать workflow `Release`. До завершения `publish` релиз остаётся draft; при падении сборки опубликованного релиза нет. Повторный запуск job может дозагрузить draft. Опубликованный релиз автоматически не перезаписывается.
-8. Проверить страницу GitHub Releases, скачать ассеты, сверить `SHA256SUMS-v<version>.txt`. Для Linux: `file radrust-hub-v<version>-linux-x64` и `ldd` должны подтверждать статический ELF. Windows GUI можно запустить с изолированным `RADRUST_GUI_DATA`; для реального IP-трафика нужны права администратора.
+8. Проверить страницу GitHub Releases, скачать ассеты, сверить `SHA256SUMS-v<version>.txt`. Для Linux: `file radrust-hub-v<version>-linux-x64` и `ldd` должны подтверждать статический ELF. Windows GUI можно запустить с изолированным `RADRUST_GUI_DATA`; для реального IP-трафика нужны права администратора. Для Linux: установить `.deb`, проверить `radrust-cli doctor` (helper с `cap_net_admin`) и отсутствие root-запуска GUI.
 
 ## Состав ассетов
 
 - `radrust-v<version>-windows-x64.exe` — GUI;
 - `radrust-cli-v<version>-windows-x64.exe` — консольный клиент;
 - `radrust-hub-v<version>-windows-x64.exe` — Windows-хаб;
-- `radrust-hub-v<version>-linux-x64` и `.tar.gz` — статический Linux-хаб;
+- `radrust-hub-v<version>-linux-x64` и `.tar.gz` — статический Linux-хаб (Linux и macOS);
+- `radrust-vpn-v<version>-linux-x64.deb` — Linux GUI + CLI + helper с postinst `cap_net_admin`;
+- `radrust-vpn-v<version>-linux-x64.tar.gz` — переносимый Linux-набор (GUI, CLI, helper, desktop entry, README);
+- `radrust-hub-v<version>-macos-universal` и `.tar.gz` — универсальный macOS-хаб;
 - `SHA256SUMS-v<version>.txt` — контрольные суммы, сгенерированные в publish-job.
 
 ## Откат и горячие исправления
@@ -38,6 +41,7 @@ git push origin v0.2.0
 - Если тег не прошёл `prepare` или сборка упала до публикации, исправьте причину. Если релиз уже опубликован, не удаляйте и не перезаписывайте его; выпускайте следующий patch `v0.1.1`.
 - Если сломан только черновик, его можно удалить и перезапустить workflow на том же теге; код тега менять после публикации нельзя.
 - Windows-бинарники пока не подписаны сертификатом. Не добавляйте непроверенные сторонние секреты в попытке это обойти; для будущего подписания потребуется отдельное решение о ключах и защищённом окружении.
+- macOS GUI/LaunchDaemon `.pkg` пока не входит в release workflow: для подписи и нотаризации нужны Developer ID Application/Installer, notary credentials и проверка на реальном Mac. До этого macOS-ассеты релиза ограничены хабом.
 
 ## Почему в публичной истории один стартовый коммит
 

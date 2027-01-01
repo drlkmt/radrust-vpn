@@ -140,7 +140,7 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc musl-tools pkg-config
+          sudo apt-get install -y --no-install-recommends gcc musl-tools pkg-config libx11-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libgl1-mesa-dev libegl1-mesa-dev
 
       - name: Install Rust and musl target
         shell: bash
@@ -181,6 +181,26 @@ jobs:
           mkdir -p "$RUNNER_TEMP/stage/$name" "$out"
           install -m 0755 "$bin" "$RUNNER_TEMP/stage/$name/radrust-hub"
           install -m 0755 "$bin" "$out/$name"
+          tar --sort=name --mtime='UTC 2026-12-26' --owner=0 --group=0 --numeric-owner -C "$RUNNER_TEMP/stage" -czf "$out/$name.tar.gz" "$name"
+          ls -lh "$out"
+
+      - name: Build and stage Linux desktop package
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo clippy --locked --no-default-features --features gui,tun-helper --lib --bin radrust --bin radrust-cli --bin radrust-tun-helper -- -D warnings
+          cargo test --locked --no-default-features --features gui,tun-helper --lib --bin radrust --no-fail-fast
+          CARGO_TARGET_DIR=target bash scripts/package-linux.sh
+          out="$RUNNER_TEMP/release-linux"
+          cp "target/linux-package/radrust-vpn_${VERSION}_amd64.deb" "$out/radrust-vpn-v${VERSION}-linux-x64.deb"
+          name="radrust-vpn-v${VERSION}-linux-x64"
+          stage="$RUNNER_TEMP/stage/$name"
+          mkdir -p "$stage"
+          install -m0755 target/release/radrust "$stage/radrust"
+          install -m0755 target/release/radrust-cli "$stage/radrust-cli"
+          install -m0755 target/release/radrust-tun-helper "$stage/radrust-tun-helper"
+          install -m0644 packaging/linux/radrust.desktop "$stage/radrust.desktop"
+          install -m0644 packaging/linux/README.txt "$stage/README.txt"
           tar --sort=name --mtime='UTC 2026-12-26' --owner=0 --group=0 --numeric-owner -C "$RUNNER_TEMP/stage" -czf "$out/$name.tar.gz" "$name"
           ls -lh "$out"
 
@@ -292,6 +312,8 @@ jobs:
             "radrust-hub-v${VERSION}-windows-x64.exe"
             "radrust-hub-v${VERSION}-linux-x64"
             "radrust-hub-v${VERSION}-linux-x64.tar.gz"
+            "radrust-vpn-v${VERSION}-linux-x64.deb"
+            "radrust-vpn-v${VERSION}-linux-x64.tar.gz"
             "radrust-hub-v${VERSION}-macos-universal"
             "radrust-hub-v${VERSION}-macos-universal.tar.gz"
           )
