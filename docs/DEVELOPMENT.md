@@ -55,7 +55,7 @@
 .\scripts\dev.cmd fmt          # rustfmt (меняет исходники)
 .\scripts\dev.cmd fmt-check    # только проверка форматирования
 .\scripts\dev.cmd lint         # clippy, все цели, предупреждения = ошибки
-.\scripts\dev.cmd test         # cargo-nextest: 25 тестов на Windows
+.\scripts\dev.cmd test         # cargo-nextest по всем целям Windows
 .\scripts\dev.cmd test-cargo   # классический cargo test для совместимости
 .\scripts\dev.cmd verify       # fmt-check + clippy -D warnings + nextest
 .\scripts\dev.cmd build        # debug-бины в target\debug
@@ -65,9 +65,11 @@
 .\scripts\dev.cmd audit        # RustSec-аудит зафиксированного Cargo.lock
 .\scripts\dev.cmd coverage     # покрытие переносимого ядра в WSL
 .\scripts\dev.cmd linux doctor # инструменты Ubuntu WSL
-.\scripts\dev.cmd linux verify # fmt-check + clippy + 7 переносимых unit-тестов
+.\scripts\dev.cmd linux verify # fmt-check + clippy + переносимые unit-тесты хаба
 .\scripts\dev.cmd linux build  # нативный release radrust-hub (GNU host)
 .\scripts\dev.cmd linux build-static # статический release radrust-hub (musl)
+.\scripts\dev.cmd linux client-lint # clippy Linux client/CLI/helper
+.\scripts\dev.cmd linux client-test # Linux client/CLI/helper + hub_integration
 ```
 
 `dev.ps1` можно запускать и напрямую через `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\dev.ps1 <task>`. `dev.cmd` делает это за вас. В обычном новом терминале с обновлённым PATH работают и прямые `cargo` команды, и алиасы `.cargo/config.toml`: `cargo check-all`, `cargo fmt-check`, `cargo lint`, `cargo nt`, `cargo test-all`.
@@ -87,13 +89,15 @@ Linux-клиент и CLI собираются из WSL/Ubuntu (не смеши�
 ```bash
 bash scripts/dev.sh client-lint   # clippy client/CLI/helper
 bash scripts/dev.sh client-test   # lib + CLI + helper + hub_integration
-# реальный TUN-тест под root (нужен /dev/net/tun):
-sudo -n target-wsl/debug/build/.../src/lib test binary tun::linux::tests::linux_tun_roundtrips_ipv4_packets_and_cleans_up --ignored
+# реальный TUN-тест под root (нужен /dev/net/tun; CI Linux client делает это автоматически):
+# найти lib test binary из `cargo test --no-default-features --features client,tun-helper --lib --no-run --message-format=json`
+# и запустить его под sudo с `tun::linux::tests::linux_tun_roundtrips_ipv4_packets_and_cleans_up --ignored --nocapture`
 # GUI + .deb (в WSL установить gcc pkg-config libx11-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libgl1-mesa-dev libegl1-mesa-dev):
 CARGO_TARGET_DIR=target-wsl bash scripts/package-linux.sh
 ```
 
 GUI на Linux не запускает Windows self-update gate; обновление идёт через `.deb`/страницу релизов. `radrust-tun-helper` в `.deb` устанавливается root-owned с `cap_net_admin+ep`; GUI остаётся непривилегированным. На macOS helper устанавливается LaunchDaemon-плистом `packaging/macos/com.drlkmt.radrust.tun-helper.plist`; macOS-код собирается и тестируется в CI, но macOS-релизы временно не публикуются (release workflow формирует только Windows/Linux-ассеты).
+
 ### VS Code
 
 Откройте папку `radrust-vpn` (не весь родительский workspace) как рабочую. Расширения предложит `.vscode/extensions.json`; rust-analyzer использует `clippy -D warnings`, а `rust-analyzer.exe` доступен в `.cargo\bin`. Задачи: `Terminal → Run Task… → RadRust: …` (`verify` и `test` — группы по умолчанию). Отладка: `RadRust: debug Windows GUI` (изолированный профиль `target/dev-gui-profile`, без прав администратора) и `RadRust: debug hub (loopback dev room)` на `127.0.0.1:42891` с state в `target/dev-hub-state`. Отладочные сборки могут включать тестовые хуки; релизные — нет.
@@ -104,19 +108,18 @@ GUI на Linux не запускает Windows self-update gate; обновле�
 
 ## Проверка подготовленной среды
 
-Базовые результаты среды получены локально 26.12.2026 после ремонта lint-замечаний и форматирования; счётчики тестов и покрытия обновлены после добавления действий участника и диагностики.
+Состояние на 01.01.2027 (после кроссплатформенных изменений и design revision 2). Полный и актуальный прогон выполняют GitHub Actions; локальные счётчики зависят от ОС и набора фич.
 
 | Проверка | Результат |
 |---|---|
 | `scripts\dev.cmd doctor` | все обязательные инструменты найдены; SHA-256 `bin/wintun.dll` совпал с закреплённым |
-| `scripts\dev.cmd verify` на Windows | **успешно**: rustfmt-check, clippy `-D warnings` для всех целей, nextest **54/54** (49 unit + 5 integration, 6 бинарников); сюда входят 8 тестов действий участника/диагностики, 2 теста дизайн-системы, 9 тестов топологии/протокола и 10 тестов здоровья/listener |
-| Классический `cargo test --workspace --all-targets --no-fail-fast` | **успешно**: 47 + 2 + 5 = **54 теста** (lib, theme_tests GUI, 5 integration) |
+| Windows `scripts\dev.cmd verify` / CI `windows-gnu` | **успешно**: rustfmt-check, clippy `-D warnings` по всем целям, `cargo test --workspace --all-targets`, release build; в PR #31/#32/#33 Windows CI зелёный (локально до ограничений политики запуска `cargo.exe` в текущей Windows-сессии проходили nextest-тесты) |
 | `scripts\dev.cmd e2e` | **успешно**: debug CLI-хаб + два клиента, ростер, HTTP/токен, штатное отключение |
-| `scripts\dev.cmd release` | **успешно** для всех трёх Windows EXE в `target\release`, включая LTO и встраивание иконки; `bin/`/`dist/` не тронуты |
-| `scripts\dev.cmd linux verify` в WSL | **успешно**: fmt-check, clippy `-D warnings` переносимых целей, **31/31** Linux unit-тестов (диагностика, агрегатор/валидация/раскладка топологии, negotiated capability) |
-| `scripts\dev.cmd coverage` в WSL | **успешно**: 13 тестов; **55.91% строк** переносимого ядра: diagnostics.rs **97.46%**, protocol 91.93%, util 90.32%, invite 73.40%; server/storage/tls 0% без Windows integration-теста. Прирост дал новый переносимый модуль диагностики |
-| `scripts\dev.cmd linux build-static` в WSL | **успешно**: собран `target-wsl/x86_64-unknown-linux-musl/release/radrust-hub`; `file` = ELF64 static-pie linked stripped, `ldd` = statically linked, SHA-256 `d31ef20a…5a845ba`; поставленный `bin/` не заменялся |
-| `scripts\dev.cmd audit` | **найдено**: 1 vulnerability и 1 unmaintained warning; разбор ниже |
+| `scripts\dev.cmd release` | Собирает Windows EXE в `target\release`; поставленные `bin/`/`dist/` не заменяются |
+| Linux hub (`scripts\dev.cmd linux verify`) | **успешно** в CI/WSL: fmt-check, clippy `-D warnings` хаба, **40/40** переносимых unit-тестов, статический musl-хаб (`statically linked`) |
+| Linux client/GUI/package (CI `linux-client`) | **успешно**: clippy/тесты client+helper (57 + 1 ignored), GUI (58 lib + 14 GUI), hub_integration (5/5), сборка/установка `.deb`, `cap_net_admin`, `radrust-cli doctor`, Xvfb GUI smoke; реальный TUN-тест под root |
+| macOS (`macOS build (not released)`) | **успешно** на PR #31/#32: clippy, тесты GUI/клиента/helper, release-сборка и hub; релизные ассеты macOS временно не публикуются |
+| `scripts\dev.cmd audit` | **найдено**: `curve25519-dalek 4.1.3` advisory и `ttf-parser 0.25.1` unmaintained; разбор ниже, исправление — отдельная задача |
 
 ### Что показал аудит зависимостей
 
@@ -131,6 +134,6 @@ GUI на Linux не запускает Windows self-update gate; обновле�
 
 - `RADRUST_P2P=off` — принудительно проверить relay-ветку клиента. `RADRUST_GUI_DATA` — отдельный профиль GUI для тестовых запусков. `RADRUST_WINTUN_DLL` — осознанный override DLL. `RADRUST_WSL_DISTRO` — другое имя WSL-дистрибутива для `dev.ps1`; `RADRUST_LINUX_TARGET_DIR` — отдельный каталог Linux-сборки.
 - `radrust-gui.exe`/`radrust-cli.exe` — старые имена из исторических отчётов. Актуальные цели: GUI `radrust.exe`, консоль `radrust-cli.exe`.
-- Integration-тест `tests/hub_integration.rs` помечен `#![cfg(windows)]` и использует Windows-клиент; на Linux он пуст, а Cargo при `--test` дополнительно пытается собирать Windows-only бины. Поэтому Linux-обвязка запускает только переносимые unit-тесты. Расширение Linux-покрытия требует отдельного рефакторинга тестов/манифеста, а не обходного флага.
-- Локальная Git-идентичность задана только в этом репозитории (`RadRust Maintainer <dev@radrust.local>`), глобальные настройки Git не менялись. Remote не настроен; при публикации добавьте свой remote и проверьте, что приватные state-файлы не попали в индекс.
+- Integration-тест `tests/hub_integration.rs` имеет `cfg(any(windows, unix))` и запускается в Windows и Linux client job; сборка Linux-хаба по-прежнему идёт с `--no-default-features --features hub --lib --bin radrust-hub`, без клиентских бинов. GUI-тесты Linux — `cargo test --no-default-features --features gui,tun-helper --lib --bin radrust`.
+- Репозиторий привязан к `https://github.com/drlkmt/radrust-vpn.git`; `main` защищён обязательными checks и изменения идут через PR. Приватные state-файлы (`server.json`, профили, runtime) не должны попадать в индекс.
 - Никакие службы RadRust на VPS или Windows-адаптеры Wintun в рамках подготовки среды не изменялись. Проверялись локальные сборки/тесты, WSL и временные loopback-порты E2E.
