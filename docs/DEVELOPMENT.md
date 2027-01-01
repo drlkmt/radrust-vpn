@@ -93,7 +93,7 @@ sudo -n target-wsl/debug/build/.../src/lib test binary tun::linux::tests::linux_
 CARGO_TARGET_DIR=target-wsl bash scripts/package-linux.sh
 ```
 
-GUI на Linux не запускает Windows self-update gate; обновление идёт через `.deb`/страницу релизов. `radrust-tun-helper` в `.deb` устанавливается root-owned с `cap_net_admin+ep`; GUI остаётся непривилегированным. На macOS helper устанавливается LaunchDaemon-плистом `packaging/macos/com.drlkmt.radrust.tun-helper.plist` (подпись/нотаризация `.pkg` — отдельный этап).
+GUI на Linux не запускает Windows self-update gate; обновление идёт через `.deb`/страницу релизов. `radrust-tun-helper` в `.deb` устанавливается root-owned с `cap_net_admin+ep`; GUI остаётся непривилегированным. На macOS helper устанавливается LaunchDaemon-плистом `packaging/macos/com.drlkmt.radrust.tun-helper.plist`; macOS-код собирается и тестируется в CI, но macOS-релизы временно не публикуются (release workflow формирует только Windows/Linux-ассеты).
 ### VS Code
 
 Откройте папку `radrust-vpn` (не весь родительский workspace) как рабочую. Расширения предложит `.vscode/extensions.json`; rust-analyzer использует `clippy -D warnings`, а `rust-analyzer.exe` доступен в `.cargo\bin`. Задачи: `Terminal → Run Task… → RadRust: …` (`verify` и `test` — группы по умолчанию). Отладка: `RadRust: debug Windows GUI` (изолированный профиль `target/dev-gui-profile`, без прав администратора) и `RadRust: debug hub (loopback dev room)` на `127.0.0.1:42891` с state в `target/dev-hub-state`. Отладочные сборки могут включать тестовые хуки; релизные — нет.

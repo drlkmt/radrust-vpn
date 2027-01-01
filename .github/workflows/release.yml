@@ -212,74 +212,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  build-macos:
-    name: Build macOS release assets
-    needs: prepare
-    runs-on: macos-latest
-    timeout-minutes: 45
-    env:
-      VERSION: ${{ needs.prepare.outputs.version }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install Rust and macOS targets
-        shell: bash
-        run: |
-          rustup toolchain install stable --profile minimal --component rustfmt,clippy
-          rustup default stable
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          rustc --version
-          cargo --version
-
-      - name: Check, lint, and test portable core
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo fmt --all -- --check
-          cargo clippy --locked --no-default-features --features hub --lib --bin radrust-hub --examples -- -D warnings
-          cargo test --locked --no-default-features --features hub --lib --bin radrust-hub --no-fail-fast
-          tree="$(cargo tree --locked --no-default-features --features hub -e normal)"
-          if printf '%s\n' "$tree" | grep -Eq 'eframe|reqwest|libloading|ed25519-dalek'; then
-            echo 'Hub feature must not pull desktop client/GUI dependencies' >&2
-            exit 1
-          fi
-
-      - name: Build and stage universal macOS hub
-        shell: bash
-        run: |
-          set -euo pipefail
-          for target in aarch64-apple-darwin x86_64-apple-darwin; do
-            cargo build --release --locked --no-default-features --features hub --target "$target" --bin radrust-hub
-          done
-          bin_dir="$RUNNER_TEMP/macos-bin"
-          out="$RUNNER_TEMP/release-macos"
-          name="radrust-hub-v${VERSION}-macos-universal"
-          mkdir -p "$bin_dir" "$RUNNER_TEMP/stage/$name" "$out"
-          lipo -create \
-            target/aarch64-apple-darwin/release/radrust-hub \
-            target/x86_64-apple-darwin/release/radrust-hub \
-            -output "$bin_dir/radrust-hub"
-          file "$bin_dir/radrust-hub"
-          lipo -info "$bin_dir/radrust-hub"
-          install -m 0755 "$bin_dir/radrust-hub" "$RUNNER_TEMP/stage/$name/radrust-hub"
-          install -m 0755 "$bin_dir/radrust-hub" "$out/$name"
-          COPYFILE_DISABLE=1 tar -czf "$out/$name.tar.gz" -C "$RUNNER_TEMP/stage" "$name"
-          ls -lh "$out"
-
-      - name: Upload macOS release payload
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: release-macos
-          path: ${{ runner.temp }}/release-macos/*
-          if-no-files-found: error
-          retention-days: 7
-
   publish:
     name: Publish GitHub Release
-    needs: [prepare, build-windows, build-linux, build-macos]
+    needs: [prepare, build-windows, build-linux]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -314,8 +249,6 @@ jobs:
             "radrust-hub-v${VERSION}-linux-x64.tar.gz"
             "radrust-vpn-v${VERSION}-linux-x64.deb"
             "radrust-vpn-v${VERSION}-linux-x64.tar.gz"
-            "radrust-hub-v${VERSION}-macos-universal"
-            "radrust-hub-v${VERSION}-macos-universal.tar.gz"
           )
           for file in "${files[@]}"; do
             if [[ ! -s "$file" ]]; then echo "Missing release asset: $file" >&2; exit 1; fi
