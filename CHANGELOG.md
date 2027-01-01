@@ -18,11 +18,12 @@
 
 - **README, ARCHITECTURE, DEVELOPMENT, AGENTS** приведены в соответствие с кроссплатформенным кодом, фичами Cargo и отключением macOS-релизов.
 - **Релизная матрица:** Windows- и Linux-ассеты (включая Linux desktop) публикуются; macOS job и ассеты убраны из `release.yml` по решению пользователя.
+- **Криптография:** `ed25519-dalek` обновлён 2.2.0 → 3.0.0, `curve25519-dalek` 4.1.3 → 5.1.1; генерация P2P-ключа использует 32 случайных байта `OsRng` и `SigningKey::from_bytes`. Формат Ed25519-подписи и протокол v2 не изменились.
 - **Регрессионный тест обновлятора:** `SHA256SUMS` с Windows- и Linux-ассетами проверяет выбор именно Windows EXE (`manifest_sha256`/`evaluate_release`/`check_latest`).
 
 ### Security / Known issues
 
-- Остаются известные `cargo audit` замечания: `curve25519-dalek 4.1.3` (RUSTSEC-2026-0620, только nightly AVX-512 backend) и `ttf-parser 0.25.1` (RUSTSEC-2026-0192, unmaintained через egui 0.31.1). Обновление зависимостей отслеживается отдельно; stable-сборки проекта затронуты не были.
+- Криптографический advisory RUSTSEC-2026-0620 закрыт обновлением `ed25519-dalek`/`curve25519-dalek`. `cargo audit` теперь показывает 0 уязвимостей и 2 unmaintained-предупреждения: `ttf-parser 0.25.1` (RUSTSEC-2026-0192, через egui 0.31.1) и `paste 1.0.15` (RUSTSEC-2024-0436, в lockfile через `metal → wgpu-hal → wgpu/egui-wgpu → eframe 0.31.1`). В egui/eframe 0.38.1 цепочка `ttf-parser` заменена на `font-types`/`egui_system_font_provider`, но переход требует отдельной визуальной регрессии и обновления design lock.
 
 ## [0.9.1] — 2026-12-30
 
